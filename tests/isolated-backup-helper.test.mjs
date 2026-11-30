@@ -428,10 +428,15 @@ test('a partially received backup request cannot start work after document navig
   assert.equal(h.captures.length, 1);
 });
 
-test('loopback data preview binds the closed frame and existing target before staging', {timeout: 10000}, async t => {
+test('loopback data preview binds the closed frame and existing target before staging',
+  {timeout: 10000}, t => checkLoopbackDataPreview(t, 1));
+test('loopback notebook preview refuses a legacy handoff and uses the notebook selector',
+  {timeout: 10000}, t => checkLoopbackDataPreview(t, 6));
+
+async function checkLoopbackDataPreview(t, format) {
   const parent = await realpath(os.tmpdir());
   const directory = await mkdtemp(path.join(parent, 'manager-backup-data-preview-'));
-  const f = await backupPreferencesFixture(directory);
+  const f = await backupPreferencesFixture(directory, {format});
   let helper;
   t.after(async () => {
     try { await helper?.close(); }
@@ -444,10 +449,14 @@ test('loopback data preview binds the closed frame and existing target before st
   const headers = {Origin: helper.origin, Cookie: page.headers.get('set-cookie').split(';')[0], 'Content-Type': 'application/json'};
   await page.text();
   const [operation, reference] = await fixtureSelection(f.composition.isolatedBackup);
-  const q = {version: 1, action: 'preview-restore', operation, reference, invocation: randomUUID(), ...identity};
+  const notebook = format === 6;
+  const base = {version: 1, action: 'preview-restore', operation, reference, invocation: randomUUID(), ...identity};
+  const q = notebook ? {...base, format} : base;
   const send = body => fetch(helper.origin + '/manager-isolated-backup', {method: 'POST', headers, body: JSON.stringify(body)});
   assert.equal((await send({...q, invocation: '-' })).status, 400);
   assert.equal((await send({...q, path: '/home/root/refused'})).status, 400);
+  const wrongFormat = notebook ? base : {...q, format: 6};
+  assert.equal((await (await send(wrongFormat)).json()).status, 'invalidated');
   const wrong = {...q, connection_id: '0'.repeat(64)};
   const refusal = await send(wrong);
   assert.equal(refusal.status, 200);
@@ -458,11 +467,11 @@ test('loopback data preview binds the closed frame and existing target before st
   assert.equal(response.status, 200);
   const ready = parseBackupRestoreResult(await response.json(), q);
   assert.equal(ready.status, 'ready');
-  assert.equal(ready.preview.ordinary_restore.preview.source.complete_media, false);
+  assert.equal(ready.preview.ordinary_restore.preview.source.complete_media, notebook);
   assert.doesNotMatch(JSON.stringify(ready), /private-backup-restore|source_path_sha256/);
-  assert.deepEqual(f.snapshot().restoreSelectors, ['prepare']);
+  assert.deepEqual(f.snapshot().restoreSelectors, [notebook ? 'prepare-notebook' : 'prepare']);
   const cancelled = await send(cancel(operation));
   assert.equal(cancelled.status, 200);
   assert.equal((await cancelled.json()).cleanupPending, false);
   assert.deepEqual(f.snapshot().staged, ['receive', 'check', 'check', 'release']);
-});
+}

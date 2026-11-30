@@ -104,7 +104,7 @@ export async function startHelper({ root, observer = new WiredObserver(), driveA
   isolatedRoot=new IsolatedRootHost({observer,store:isolatedRootStore,io,beforeIO:()=>invalidatePeers(isolatedRoot)});
   sharedPreferences = new SharedPreferencesHost({observer, io, beforeIO: () => invalidatePeers(sharedPreferences)});
   const backupPreferences = new IsolatedBackupPreferences({composition: backupComposition, isolatedBackup, portable, observer,
-    restore, restoreDestination: backupRestoreDestination});
+    restore, notebookRestore, restoreDestination: backupRestoreDestination});
   tabletDrive = new TabletDriveSetupHost({observer, driveAuth, io, beforeIO: () => invalidatePeers(tabletDrive)});
   observer = forget.wrap();
   const token = randomBytes(32).toString('hex');

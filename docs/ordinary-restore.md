@@ -16,9 +16,11 @@ That legacy section supports ordinary format1 archives and an existing ordinary 
 
 ## Notebook archives
 
-The separate **Restore a notebook archive on this tablet** section supports ordinary format4 archives from the same actor as an existing ready local notebook store. Use **Preview notebook restore**, review the result, then **Confirm notebook restore**. Both the source archive and resulting data must have complete media. Shared, selected, cross-actor and empty-device restore are not supported.
+The separate **Restore a notebook archive on this tablet** section supports ordinary format 4 and compatible format 6 archives from the same actor as an existing ready local notebook store. Use **Preview notebook restore**, review the result, then **Confirm notebook restore**. Both the source archive and resulting data must have complete media. Shared, selected, cross-actor and empty-device restore are not supported.
 
-The notebook flow has the same private-input clearing, deliberate confirmation, original-attempt checking and honest uncertainty behavior described above. It keeps its own bounded in-memory attempts; neither section can redeem the other's references. Both share the same maintenance lock with every other operation. Disconnect and observation changes invalidate previews, and closing the host disposes of private originals. Neither flow downloads archives, restores native pages, activates settings or restarts Buddy.
+When a qualified host verifies a format 6 revision in Cloud backups, **Preview backup data restore** uses the same notebook restore controls. The selected data archive and wired staging must pass verification before the preview is available. Applying portable preferences remains a separate confirmation.
+
+The notebook flow has the same private-input clearing, deliberate confirmation, original-attempt checking and honest uncertainty behavior described above. It keeps its own bounded in-memory attempts. Each reference belongs to one restore family. Both share the same maintenance lock with every other operation. Disconnect and observation changes invalidate previews, and closing the host disposes of private originals. Download and verification belong to Cloud backups. Restore only changes Buddy-owned data on disk.
 
 Notebook transport uses only `prepare-notebook`, `apply-notebook` and `status-notebook`, with request/report version2. It retains the exact original fourteen-field intent and existing version1 path-fingerprint domains. There is no fallback to legacy commands when the installed producer lacks notebook support. Successful Apply reports verified disk readback; a successful Status reports the current desired generation with that flag false and preserves the original Apply outcome.
 

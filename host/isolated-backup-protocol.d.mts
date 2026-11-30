@@ -29,6 +29,7 @@ export interface IsolatedBackupBrowseResult {
 export type IsolatedBackupDownloadStatus = 'downloading' | 'verified' | 'unavailable' | 'invalid' | 'incomplete' |
   'invalidated' | 'insufficient-space' | 'verification-failed' | 'busy';
 export interface IsolatedBackupInspection {
+  format?: 6;
   markerSha256: string;
   manifests: number;
   objects: number;
@@ -61,7 +62,7 @@ export interface BackupPreferencesResult {
   cleanupPending: boolean;
 }
 export type BackupRestoreRequest = Omit<BackupPreferencesRequest, 'action'> & {
-  action: 'preview-restore'; invocation: string;
+  action: 'preview-restore'; invocation: string; format?: 6;
 };
 export type BackupRestoreResult = Omit<BackupPreferencesResult, 'status' | 'preview'> & {
   invocation: string;

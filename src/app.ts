@@ -955,32 +955,38 @@ export class App implements OnDestroy {
   downloadCloudBackup() {
     if (this.canBrowseCloudBackups()) void this.cloudBackupController.download();
   }
+  private cloudRestoreFamily(): RestoreFamily {
+    return this.cloudBackup().inspection?.format === 6 ? 'notebook' : 'legacy';
+  }
   canReviewCloudBackup(data = false) {
+    const family = this.cloudRestoreFamily();
     return this.canBrowseCloudBackups() && this.cloudBackup().previewAvailable && (data
-      ? !!this.host.ordinaryRestore && this.profile().inspection && !this.firstConfigurationBlocks() && !this.restoreBusy('legacy') &&
-        this.restoreController.state.retained.length < 8
+      ? !!this.restoreCapability(family) && this.profile().inspection && !this.firstConfigurationBlocks() &&
+        !this.restoreBusy(family) && this.restoreState(family).retained.length < 8 &&
+        (family === 'legacy' || this.cloudBackup().inspection?.completeMedia === true)
       : this.portableAvailable());
   }
 
   async reviewCloudBackup(data = false) {
     const target = this.connection().observation;
     if (!target || !this.canReviewCloudBackup(data)) return;
+    const family = this.cloudRestoreFamily();
     const pause = async () => {
       await this.connectionController.pauseObservation();
       return this.connection().observation === target;
     };
     const current = () => this.connection().observation === target && this.drive().status === 'connected' &&
-      (data ? this.isView('backup','archives') && this.archiveTask() === 'restore' && this.archiveFamily() === 'legacy' && this.profile().inspection
+      (data ? this.isView('backup','archives') && this.archiveTask() === 'restore' && this.archiveFamily() === family && this.profile().inspection
         : this.isView('settings','preferences') && this.profile().savedConfigurationProbe);
     const cancel = () => this.clearCloudBackups();
     if (data) {
-      this.clearRestorePeers();
+      this.clearRestorePeers(family);
       // Transfer custody to the restore view before preparation; ordinary navigation would clear the cloud source.
-      this.archiveTask.set('restore'); this.archiveFamily.set('legacy');
+      this.archiveTask.set('restore'); this.archiveFamily.set(family);
       this.cloudReviewTarget.set('restore');
       this.showLocation(resolveLocation('backup','archives'));
       await this.cloudBackupController.previewRestore(target, pause, current,
-        deadline => this.restoreController.beginBackupPreview(target, deadline, cancel));
+        deadline => this.restoreControllerFor(family).beginBackupPreview(target, deadline, cancel));
     } else {
       this.clearPortablePeers();
       // Deliberate cloud-to-editor handoff preserves the exact selected backup and consumer receipt.

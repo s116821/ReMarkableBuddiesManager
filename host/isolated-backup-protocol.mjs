@@ -2,7 +2,7 @@ import {strictJson} from './strict-json.mjs';
 import {basicUuid} from './basic-settings-protocol.mjs';
 import {validateResult} from './observation-protocol.mjs';
 import {parsePortableResult} from './portable-configuration-protocol.mjs';
-import {parseRestoreResult} from './ordinary-restore-protocol.mjs';
+import {parseNotebookRestoreResult, parseRestoreResult} from './ordinary-restore-protocol.mjs';
 
 export const ISOLATED_BACKUP_REQUEST_BYTES = 512;
 export const ISOLATED_BACKUP_RESPONSE_BYTES = 2 * 1024 * 1024;
@@ -50,8 +50,15 @@ export function parseIsolatedBackupRequest(value) {
 export function parseIsolatedBackupBridgeRequest(value) {
   const restore = value?.action === 'preview-restore';
   if (!restore && value?.action !== 'preview-preferences') return parseIsolatedBackupRequest(value);
-  const fields = restore ? ['action', 'boot_id', 'connection_id', 'invocation', 'operation', 'reference', 'version'] :
-    ['action', 'boot_id', 'connection_id', 'operation', 'reference', 'version'];
+  const fields = ['action', 'boot_id', 'connection_id'];
+  if (restore) {
+    if (Object.hasOwn(value, 'format')) {
+      if (value.format !== 6) refuse();
+      fields.push('format');
+    }
+    fields.push('invocation');
+  }
+  fields.push('operation', 'reference', 'version');
   if (!exact(value, ...fields) || value.version !== 1 || !reference(value.operation) || !reference(value.reference) ||
       !reference(value.connection_id) || !basicUuid(value.boot_id) || restore && !basicUuid(value.invocation)) refuse();
   return value;
@@ -75,7 +82,8 @@ function parseBackupPreview(value, request, restore) {
     const {connection_id, boot_id, invocation} = request;
     const context = {action: 'prepare', connection_id, boot_id};
     if (restore) {
-      const v = parseRestoreResult(value.preview, {...context, invocation}, validateResult).ordinary_restore;
+      const parse = request.format === 6 ? parseNotebookRestoreResult : parseRestoreResult;
+      const v = parse(value.preview, {...context, invocation}, validateResult).ordinary_restore;
       if (v.state !== 'ready' || v.preview.source.configuration_included || v.preview.target.configuration_included) refuse();
     } else if (parsePortableResult(value.preview, context, validateResult).portable_configuration.state !== value.status) refuse();
   } else if (value.preview !== null) refuse();
@@ -107,7 +115,10 @@ function parseDownloadResult(value, request) {
       typeof cleanupPending !== 'boolean' ||
       (['downloading', 'verified', 'busy'].includes(status) && cleanupPending)) refuse();
   if (status === 'verified') {
-    if (!exact(inspection, 'completeMedia', 'declaredSettings', 'manifests', 'markerSha256', 'objects') ||
+    const notebook = inspection?.format === 6;
+    const fields = ['completeMedia', 'declaredSettings', ...(notebook ? ['format'] : []),
+      'manifests', 'markerSha256', 'objects'];
+    if (!exact(inspection, ...fields) ||
         !reference(inspection.markerSha256) || typeof inspection.completeMedia !== 'boolean' ||
         !count(inspection.declaredSettings, 0, 3) || !count(inspection.manifests, 1, MAX_ENTRIES) ||
         !count(inspection.objects, 0, MAX_ENTRIES)) refuse();

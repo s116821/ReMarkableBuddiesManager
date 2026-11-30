@@ -229,7 +229,7 @@ export class OrdinaryRestoreHost{
  async prepareHandoff(target,handoff,stageDestination,{invocation=randomUUID(),signal:attemptSignal,current,releaseAttempt}={}){
   const sample=this.observer.lastObservation;
   if(this.#disposed||!same(sample,target)||attemptSignal?.aborted||current&&!current())return handoffReply('invalidated');
-  if(this.#family.version!==1||typeof stageDestination!=='function')return handoffReply('unavailable');
+  if(typeof stageDestination!=='function')return handoffReply('unavailable');
   if(this.#records.size>=8)return handoffReply('capacity');
   const q={action:'prepare',connection_id:sample.connection_id,boot_id:sample.boot_id,invocation};
   const s=this.#prepareState(q,sample);
@@ -245,6 +245,8 @@ export class OrdinaryRestoreHost{
        a.shorten(this.now()+source.timeoutMs);
        const signal=AbortSignal.any([source.signal,a.controller.signal]);
        if(!this.#current(a))throw Error('Ordinary restore invalidated');
+       const format=source.inspection.format??1;
+       if(format!==(this.#family.version===2?6:1)||this.#family.version===2&&!source.inspection.completeMedia)throw Error('Restore archive family refused');
        try{s.destination=await stageDestination({...source,...this.#destinationBounds(a,signal)});}
        catch(error){
         cleanupPending ||= error?.cleanupPending===true;

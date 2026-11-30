@@ -15,9 +15,13 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const ref = bytes => ({bytes: bytes.length, sha256: hash(bytes)});
 const record = value => ({value: structuredClone(value), digest: hash(json(value))});
 
-export async function backupPreferencesFixture(directory, {beforeRelease} = {}) {
+export async function backupPreferencesFixture(directory, {beforeRelease, format = 1} = {}) {
   const target = hostFixture();
-  const data = json({format: 1, manifests: [{}], objects: [], complete_media: false, config_snapshot: null});
+  const completeMedia = format === 6;
+  const data = json({format, manifests: [{}], objects: [], complete_media: completeMedia, config_snapshot: null,
+    ...(completeMedia ? {origin_actor: '22222222-2222-4222-8222-222222222222',
+      origin_generation: '33333333-3333-4333-8333-333333333333', notebook_feature: 1,
+      feedback_feature: false, selected_feature: false, target_feature: {}} : {})});
   const prefs = json(artifact);
   const markerBytes = json({isolated_backup_version: 1, data_backup: ref(data), portable_configuration: ref(prefs)});
   const backup = 'db766c9e-d346-41fd-aad4-17d754fd50c7';
@@ -71,11 +75,11 @@ export async function backupPreferencesFixture(directory, {beforeRelease} = {}) 
       for (const [name, bytes] of [['isolated-backup.json', markerBytes], ['data/backup.json', data], ['portable-configuration.json', prefs]]) {
         assert.deepEqual(Buffer.concat(files.get(name)), bytes);
       }
-      return Buffer.concat([json({report_version: 1, operation: 'inspect-isolated', status: 'ok', incomplete: true,
+      return Buffer.concat([json({report_version: 1, operation: 'inspect-isolated', status: 'ok', incomplete: !completeMedia,
         activation_performed: false, data: {isolated_package: {
           marker_sha256: hash(markerBytes), data_backup: ref(data), portable_configuration: ref(prefs),
-          declared_settings: 3, data: {format: 1, manifests: 1, objects: 0, selected_scopes: 0, selection_receipts: 0,
-            complete_media: false, configuration_included: false},
+          declared_settings: 3, data: {format, manifests: 1, objects: 0, selected_scopes: 0, selection_receipts: 0,
+            complete_media: completeMedia, configuration_included: false},
         }}}), Buffer.from('\n')]);
     }],
   ];
@@ -97,17 +101,23 @@ export async function backupPreferencesFixture(directory, {beforeRelease} = {}) 
   composition.driveAuth.oauth = () => ({setCredentials() {}, refreshAccessToken() { assert.fail('Unexpected refresh'); }});
   composition.driveAuth.account = async () => ({account: grant.account, tokens: grant.tokens});
   const ordinary = restoreFixture({report(selector, body, state) {
-    const report = restoreReport(selector, body, state);
-    if (selector === 'prepare') {
+    const suffix = completeMedia ? '-notebook' : '';
+    const operation = selector.replace(/-notebook$/, '');
+    assert.equal(selector, operation + suffix);
+    const report = restoreReport(operation, body, state);
+    report.operation = selector;
+    report.report_version = completeMedia ? 2 : 1;
+    if (operation === 'prepare') {
       report.data.intent.archive_sha256 = hash(data);
-      report.data.intent.complete_media = false;
+      report.data.intent.restore_version = report.report_version;
+      report.data.intent.complete_media = completeMedia;
       report.data.intent.staged_configuration_sha256 = null;
       for (const summary of [report.data.preview.source, report.data.preview.target]) {
-        summary.complete_media = false;
+        summary.complete_media = completeMedia;
         summary.configuration_included = false;
       }
     } else if (report.data?.inspection) {
-      report.data.inspection.complete_media = false;
+      report.data.inspection.complete_media = completeMedia;
       report.data.inspection.configuration_included = false;
     }
     return report;
@@ -120,6 +130,8 @@ export async function backupPreferencesFixture(directory, {beforeRelease} = {}) 
     return ordinary.observer.run(action, packet);
   };
   const restore = new OrdinaryRestoreHost({observer, io: target.f.io, beforeIO: () => target.f.portable.invalidate()});
+  const notebookRestore = new OrdinaryRestoreHost({family: 'notebook', observer, io: target.f.io,
+    beforeIO: () => target.f.portable.invalidate()});
   const staged = [];
   const restoreDestination = Object.freeze({target: identity, async stageDestination(source) {
     source.signal.throwIfAborted();
@@ -146,15 +158,15 @@ export async function backupPreferencesFixture(directory, {beforeRelease} = {}) 
       }});
   }});
   const close = async () => {
-    try { await Promise.all([composition.dispose(), target.f.portable.dispose(), restore.dispose()]); }
+    try { await Promise.all([composition.dispose(), target.f.portable.dispose(), restore.dispose(), notebookRestore.dispose()]); }
     finally { for (const [owner, name, original] of originals) owner.prototype[name] = original; }
   };
   try { assert.equal((await composition.driveAuth.check()).status, 'connected'); }
   catch (error) { await close(); throw error; }
   const snapshot = () => ({...target.snapshot(), releases, staged: [...staged],
     restoreSelectors: ordinary.calls.map(call => call.selector),
-    restoreApply: ordinary.calls.findLast(call => call.selector === 'apply')?.input ?? null,
-    restoreStatus: ordinary.calls.findLast(call => call.selector === 'status')?.input ?? null,
+    restoreApply: ordinary.calls.findLast(call => call.selector.startsWith('apply'))?.input ?? null,
+    restoreStatus: ordinary.calls.findLast(call => call.selector.startsWith('status'))?.input ?? null,
     prepareOperation: target.f.calls.find(call => call.action === 'portable-configuration' && call.selector === 'prepare')?.body?.operation ?? null});
-  return {composition, observer, target, restore, restoreDestination, close, snapshot};
+  return {composition, observer, target, restore, notebookRestore, restoreDestination, close, snapshot};
 }

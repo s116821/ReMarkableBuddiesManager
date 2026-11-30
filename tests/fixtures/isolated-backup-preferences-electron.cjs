@@ -12,12 +12,19 @@ app.whenReady().then(async () => {
     registerIsolatedBackupHandler, registerPortableConfigurationHandler} =
     await import('../../host/isolated-backup-preferences.mjs');
   const {MemoryForgetHost} = await import('../../host/memory-forget.mjs');
-  const fixture = await backupPreferencesFixture(app.getPath('userData'));
-  const {composition, observer, target, restore, restoreDestination} = fixture;
+  const format = process.env.MANAGER_TEST_BACKUP_FORMAT === '6' ? 6 : 1;
+  const fixture = await backupPreferencesFixture(app.getPath('userData'), {format});
+  const {composition, observer, target, restore, notebookRestore, restoreDestination} = fixture;
   const {driveAuth, isolatedBackup} = composition;
   const {portable, io} = target.f;
-  const wrapped = new MemoryForgetHost({observer, io, beforeIO: () => {portable.invalidate();restore.invalidate();}}).wrap();
-  const preferences = new IsolatedBackupPreferences({composition, isolatedBackup, portable, observer, restore, restoreDestination});
+  const wrapped = new MemoryForgetHost({observer, io, beforeIO: () => {
+    portable.invalidate();
+    restore.invalidate();
+    notebookRestore.invalidate();
+  }}).wrap();
+  const preferences = new IsolatedBackupPreferences({
+    composition, isolatedBackup, portable, observer, restore, notebookRestore, restoreDestination,
+  });
   const ui = path.join(root, 'dist/manager/browser/index.html');
   const uiUrl = pathToFileURL(ui).href;
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
@@ -35,13 +42,15 @@ app.whenReady().then(async () => {
   registerIsolatedBackupHandler(ipcMain, authorized, document, preferences);
   registerPortableConfigurationHandler(ipcMain, authorized, portable);
   const {parseRestoreRequest} = await import('../../host/ordinary-restore-protocol.mjs');
-  ipcMain.handle('manager:ordinaryRestore', async (event, ...args) => {
-    if (!authorized(event, []) || args.length !== 1) throw Error('Fixture restore caller refused');
-    const original = document();
-    const value = await restore.request(parseRestoreRequest(args[0]));
-    if (original !== document() || !authorized(event, [])) throw Error('Fixture restore document invalidated');
-    return restore.assertCurrent(value);
-  });
+  for (const [name, host] of [['ordinaryRestore', restore], ['notebookRestore', notebookRestore]]) {
+    ipcMain.handle('manager:' + name, async (event, ...args) => {
+      if (!authorized(event, []) || args.length !== 1) throw Error('Fixture restore caller refused');
+      const original = document();
+      const value = await host.request(parseRestoreRequest(args[0]));
+      if (original !== document() || !authorized(event, [])) throw Error('Fixture restore document invalidated');
+      return host.assertCurrent(value);
+    });
+  }
   for (const action of ['observe', 'cancel']) {
     ipcMain.handle('manager:' + action, (event, ...args) => {
       if (!authorized(event, args)) throw Error('Fixture observation caller refused');

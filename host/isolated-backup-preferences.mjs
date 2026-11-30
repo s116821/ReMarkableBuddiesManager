@@ -23,8 +23,8 @@ export class IsolatedBackupPreferences {
   #disposal;
   #deliveries = new WeakMap();
 
-  constructor({composition, isolatedBackup, portable, observer, restore, restoreDestination}) {
-    Object.assign(this, {composition, isolatedBackup, portable, observer, restore, restoreDestination});
+  constructor({composition, isolatedBackup, portable, observer, restore, notebookRestore, restoreDestination}) {
+    Object.assign(this, {composition, isolatedBackup, portable, observer, restore, notebookRestore, restoreDestination});
   }
 
   #forget(attempt) {
@@ -86,20 +86,22 @@ export class IsolatedBackupPreferences {
       return this.isolatedBackup.request(request);
     }
     const destination = this.restoreDestination;
+    const format = data ? request.format ?? 1 : undefined;
+    const restore = format === 6 ? this.notebookRestore : this.restore;
     if (this.#closed || !this.composition?.preferencesPreviewAvailable ||
-        data && (!this.restore || typeof destination?.stageDestination !== 'function')) {
+        data && (!restore || typeof destination?.stageDestination !== 'function')) {
       return previewReply(request, 'unavailable');
     }
     if (this.#attempt) return previewReply(request, 'busy');
     const {operation, reference} = request;
     const target = admittedTarget(this.observer.lastObservation, request);
     if (!target || data && (!destination.target || !sameTarget(target, destination.target)) ||
-        !this.isolatedBackup.canHandoff(operation, reference)) return previewReply(request, 'invalidated');
+        !this.isolatedBackup.canHandoff(operation, reference, format)) return previewReply(request, 'invalidated');
     const selection = this.isolatedBackup.selectionSignal(operation, reference);
     if (!selection || selection.aborted) return previewReply(request, 'invalidated');
 
     const attempt = {request, document, selection, controller: new AbortController(), issued: null,
-      owner: data ? this.restore : this.portable};
+      owner: data ? restore : this.portable};
     this.#attempt = attempt;
     const current = () => !this.#closed && this.#attempt === attempt && !attempt.controller.signal.aborted &&
       callerCurrent() && sameTarget(this.observer.lastObservation, target) &&
@@ -115,7 +117,7 @@ export class IsolatedBackupPreferences {
       if (!current()) return previewReply(request, 'invalidated');
       const options = {target, signal: attempt.controller.signal, current, releaseAttempt};
       const result = data ? await this.composition.prepareRestore(operation, reference, {
-        ...options, restore: this.restore, stageDestination: destination.stageDestination, invocation: request.invocation,
+        ...options, restore, stageDestination: destination.stageDestination, invocation: request.invocation,
       }) : await this.composition.preparePreferences(operation, reference, {...options, portable: this.portable});
       if (result.status === 'ready') attempt.issued = result.preview;
       if (!current()) {

@@ -780,7 +780,7 @@
   <section class="ui-panel mt-6" [attr.aria-labelledby]="restorePrefix+'-title'">
     <h2 [id]="restorePrefix+'-title'" class="ui-heading">{{ family==='notebook' ? 'Restore a notebook archive on this tablet' : 'Restore an archive already on this tablet' }}</h2>
     @if (family==='notebook') {
-      <p class="mt-2">Add archived Buddy notebook data to the same existing local notebook store, keeping current records. The archive must already be on this tablet and belong to this store's actor. This cannot download an archive, set up an empty or replacement tablet, or restore native pages.</p>
+      <p class="mt-2">Add archived Buddy notebook data to the same existing local notebook store, keeping current records. Enter a tablet path or choose a verified notebook revision in Cloud backups. The archive must belong to this store's actor. Empty and replacement tablets and native pages are outside this restore.</p>
     } @else { <p class="mt-2">Add archived Buddy data without replacing current records. Enter a tablet path, or choose a verified revision in Cloud backups. This cannot set up an empty or replacement tablet or restore native pages.</p> }
     <label class="block mt-3" [for]="restorePrefix+'-source'">Archive path on this tablet</label>
     <textarea [id]="restorePrefix+'-source'" class="ui-field block w-full sm:w-full max-w-full" rows="2" wrap="off" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" [value]="app.restoreSourceText(family)" (beforeinput)="app.beforeRestoreSource($event,family)" (input)="app.updateRestoreSource($event,family)" (paste)="app.pasteRestoreSource($event,family)" [disabled]="restore.busy || app.restorePeerBusy(family)" [attr.aria-describedby]="restorePrefix+'-input-help'"></textarea>
@@ -815,7 +815,7 @@
     }
     <details class="mt-3" [attr.data-testid]="restorePrefix+'-technical'">
       <summary>Technical details</summary>
-      @if (family==='notebook') { <p>Supports ordinary format4 archives, the same actor and an existing local notebook store. Selected, shared and cross-actor restores are not supported here.</p> }
+      @if (family==='notebook') { <p>Supports ordinary format 4 and compatible format 6 archives with complete media, the same actor and an existing local notebook store.</p> }
       @else { <p>Supports ordinary format1 archives on existing local-only Buddy storage. Selected, shared, isolated and generation4 target stores are unsupported.</p> }
       @if (restore.view?.preview; as preview) {
         <div [attr.data-testid]="restorePrefix+'-counts'"><p>Archive: {{ preview.source.manifests }} manifests, {{ preview.source.objects }} objects.</p><p>Combined data: {{ preview.target.manifests }} manifests, {{ preview.target.objects }} objects; {{ preview.additional_manifests }} additional manifests.</p></div>

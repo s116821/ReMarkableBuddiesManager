@@ -38,7 +38,7 @@ export class OrdinaryRestoreController{
  private dropBackup(){const original=this.backup;this.backup=null;original?.onClear();}
  clear(){this.generation++;clearTimeout(this.timer);this.active=null;this.ready=null;this.invalid=false;this.version++;this.before=null;this.erase();this.publish({draft:'',busy:false,view:null,status:'Restore draft and preview cleared'});this.dropBackup();}
  beginBackupPreview({connection_id,boot_id}:Pick<Target,'connection_id'|'boot_id'>,deadline:number,onClear:()=>void){
-  if(this.capability!=='ordinaryRestore'||this.state.busy||this.state.retained.length>=8)return null;
+  if(this.state.busy||this.state.retained.length>=8)return null;
   this.clear();
   const original=this.backup={connection_id,boot_id,deadline:Math.min(deadline,this.now()+120000),onClear};
   const invocation=this.uuid(),generation=this.generation;
