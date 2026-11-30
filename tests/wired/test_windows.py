@@ -109,6 +109,11 @@ class WindowsFixtures(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform == 'win32', 'actual Windows APIs')
 class WindowsNative(unittest.TestCase):
+    def test_absent_configured_interface_reports_disconnected(self):
+        with self.assertRaises(o.Refusal) as failure:
+            w.inventory({'interface_guid': '00000000-0000-0000-0000-000000000000'})
+        self.assertEqual(failure.exception.status, 'disconnected')
+
     def test_actual_interface_option_roundtrip_without_tablet_connection(self):
         # The real OS loopback index, not a hardcoded fixture index.
         windows = w.Windows()
