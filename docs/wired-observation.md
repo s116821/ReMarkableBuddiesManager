@@ -1,11 +1,16 @@
 # Read-only wired tablet observation
 
-This bounded Linux preview reads model, firmware, architecture, boot identity and
-`reader-buddy.service` state through SSH over USB networking. It does not establish
-Buddy package version, provenance or compatibility. Installation stays unavailable.
-A missing unit does not prove no Buddy files exist. Unknown values stay unknown.
+The browser helper and Electron Manager read tablet model, firmware, architecture,
+boot identity and Buddy service state through SSH over USB networking on configured
+Linux and Windows hosts. See [Windows USB setup](#windows-usb-setup).
 
-## Host setup
+The **Installed Buddy** row shows the version recorded in a supported local Vellum
+database when available. An exact firmware dependency is shown alongside any
+mismatch with a consistent observed firmware. A package record can remain when
+the service unit is missing. Signature and executable ownership require separate
+evidence. Installation stays unavailable.
+
+## Linux host setup
 
 Use Linux with Python 3.10+, `ip` (iproute2), sysfs and IPv4 netlink support, and a
 user-owned Python environment with the pinned maintained SSH library. The
@@ -110,8 +115,11 @@ npm run test:wired-hosts -- --packaged
 Headless Linux host checks require `xvfb-run -a`. Fixtures use local synthetic
 SSH/SFTP peers and explicitly substituted host adapters; CI never accesses a
 physical tablet. Both browser/helper and unpackaged/packaged Electron paths are
-checked. Windows software checks exercise the shared browser/helper fixtures and Electron's actual Python/config refusal, with explicitly substituted IPC report fixtures where named. They do not qualify physical Windows USB/SSH. The repaired Windows development adapter, RM2/Paper Pro hardware, Vellum package ownership, installation/update/rollback and REM-35
-acceptance remain separate work.
+checked. The shipped Windows v0.41.2 browser helper and Electron both observed
+an RM2 over direct USB on November 25, 2026. That release predates the Installed
+Buddy package display, which has modeled checks and awaits physical USB
+readback. Broader hardware, cable and competing-route checks have separate
+validation.
 
 Linux RM1 development observation was read-only on October 8, 2026: model
 reMarkable 1.0, firmware 3.28.0.172, architecture armv7l, absent/inactive Buddy
@@ -129,17 +137,36 @@ The central canonical contract is
 [manager-wired-observation](https://github.com/s116821/RemarkableBuddiesDocs/tree/main/openspec/specs/manager-wired-observation).
 
 
-## Windows development adapter (qualification pending)
+## Windows USB setup
 
-The pending native Windows adapter uses Windows10/11 x64, Python3.10+, the same pinned Paramiko, and pinned pywin32 installed in a user-owned virtual environment. Use `py -3 -m venv <local-path>` then `<local-path>\\Scripts\\python.exe -m pip install -r host/requirements.txt`. Do not run pywin32 global post-install scripts in this environment. The interpreter remains external to portable Electron.
+1. Connect the tablet directly with a USB cable that supports data. If the tablet
+   only charges or reports USB power without data, try a known data cable and
+   another computer USB port. If an adapter is needed, use one that carries USB
+   data and check it with a known data device.
+2. In Device Manager, watch **Network adapters** while unplugging and reconnecting
+   only the tablet. Use **View > Devices by connection** to confirm the network
+   device belongs to the tablet's USB parent. Wi-Fi, receivers and dock Ethernet can appear as
+   separate devices. Manager uses the tablet's USB network connection even when
+   SSH over your LAN works.
+3. After Windows detects the tablet network device, complete the protected host
+   setup below, launch the browser helper or Electron, and choose **Read tablet
+   state**.
+
+Use Windows 10 or 11 x64 with Python 3.10+, pinned Paramiko and pinned pywin32
+in a user-owned virtual environment. Run `py -3 -m venv <local-path>` and
+`<local-path>/Scripts/python.exe -m pip install -r host/requirements.txt`.
+The interpreter remains external to portable Electron. Skip global pywin32
+post-install scripts.
 
 Inspect `Get-CimInstance -Namespace root/StandardCimv2 -ClassName MSFT_NetAdapter` and selected PnP parent properties to identify the actual present physical USB parent. The strict Windows config fields are `contract_version`, `interface_guid` (adapter GUID), `usb_instance` (uppercase physical USB device instance ID, without an MI interface suffix), `usb_vendor`/`usb_product` (lowercase four-digit hex), `source_address`, `host_key_sha256`, and `identity_file` (absolute local key path). These are host-only values. Never substitute an IP/interface alias for USB ancestry or trust a newly scanned host key. Existing Linux schema remains unchanged.
 
 Store the local config and key in current-user-owned directories protected by NTFS ACLs. Disable inherited broad grants on the immediate directory and files; permit only the current user, SYSTEM and Administrators. The adapter independently checks owners/DACLs through opened handles, refuses remote/reparse/alternate-stream paths, holds parents against rename and reads bounded contents without sharing. Windows `chmod` is not an ACL setup method. Use ordinary Windows Security settings to review these locations; no elevation/broad grant bypass.
 
-Set `$env:MANAGER_WIRED_CONFIG` and `$env:MANAGER_WIRED_PYTHON` to absolute local paths before launching Electron or the existing browser helper. The adapter verifies actual USB device ancestry, GUID/LUID/index and selected source/on-link routes; applies IP_UNICAST_IF in network order, verifies its host-order readback, then binds source and connects only to10.11.99.1:22. Network/PnP notifications invalidate reads and close the owned socket, including rapid removal/reattachment; unrelated network changes may conservatively stop a read too. Explicit reconnect remains required.
+Set `$env:MANAGER_WIRED_CONFIG` and `$env:MANAGER_WIRED_PYTHON` to absolute local
+paths before launching Electron or the browser helper. The adapter checks USB
+ancestry and the on-link route and binds the connection to the selected USB
+interface. Network or device changes can invalidate a read. Reconnect explicitly
+after checking the cable, adapter and host setup.
 
-The original Windows repair has independent source/API acceptance at PR8 revision3770515; this new integration still needs current Windows CI/review and Main's actual tablet/cable/competing-route qualification. A Windows ZIP's existence does not establish USB support. Browser fixture observations, real Windows API controls, real Python refusal through Electron, and physical tablet observations must be reported separately. Installed version/provenance remain unknown and Install stays disabled. No tablet mutation follows from setup.
-
-
-The new Windows inspector integration threads the same fixed read-only callback through this adapter. Host-only software/API and renderer fixtures remain distinct from Main physical qualification; see [owned-data inspection](owned-data-inspection.md).
+The separate [owned-data inspection](owned-data-inspection.md) uses the same
+wired connection checks.
