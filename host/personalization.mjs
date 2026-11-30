@@ -12,7 +12,7 @@ export function parsePersonalizationReport(v, operation) {
   if (keys(v) !== 'config_sha256,disk_reload_verified,operation,personalization,report_version,runtime_activation,status' || v.report_version !== 1 || v.operation !== operation || !['ok', 'invalid-input', 'unavailable', 'unsupported', 'busy', 'conflict', 'failed'].includes(v.status)) throw new Error('Unsupported personalization report');
   if (v.status === 'ok') {
     const validActivation = v.runtime_activation === 'unverified' ||
-      (operation !== 'inspect' && v.runtime_activation === 'restart-required');
+      (operation !== 'inspect' && ['restart-required', 'next-request'].includes(v.runtime_activation));
     if (!digest(v.config_sha256) || v.disk_reload_verified !== true || !validActivation || keys(v.personalization) !== 'enabled,schema_version,text' || v.personalization.schema_version !== 1 || typeof v.personalization.enabled !== 'boolean' || !validText(v.personalization.text)) throw new Error('Invalid personalization readback');
   } else if (v.config_sha256 !== null || v.personalization !== null || v.disk_reload_verified !== false || v.runtime_activation !== 'unverified') throw new Error('Invalid personalization refusal');
   return v;

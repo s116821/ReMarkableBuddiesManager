@@ -17,11 +17,14 @@ not16,384 characters, and NUL or malformed Unicode refuses. Disable retains the
 saved text; Clear resets it to empty and disabled. These actions preserve other
 configuration, conversations and learned handwriting records.
 
-A successful change confirms the configuration readback as **Saved on disk**.
-Manager shows **restart required** when an installed Buddy reports that
-requirement. The save and read actions leave the running service's use of the
-preference unverified. A busy response can indicate a held runtime or maintenance
-lease. Follow the existing maintenance procedure if required by that installation.
+A successful change confirms the configuration readback. A Buddy that supports
+the next-request preference boundary can report **Saved on tablet. Applies to the
+next request.** The message describes when Buddy will read the preference.
+Actual use by a request requires separate verification.
+Other verified writes show **Saved on disk**, with **restart required** when the
+installed Buddy reports that requirement. A busy response can indicate a held
+runtime or maintenance lease. Follow the existing maintenance procedure if
+required by that installation.
 
 Every mutation uses the whole-config revision from the last valid inspection and
 binds to the observed wired connection/boot identity. Concurrent changes require
@@ -41,6 +44,11 @@ launcher and selects a known executable: `/home/root/.local/lib/remarkable-buddi
 for the installed RM2 package or `/opt/bin/reader-buddy` for standalone installs.
 A standalone CLI can also be used when there is no Reader unit or launcher.
 The host runs the fixed personalization operation against the usual config path.
+On writes, it adds the fixed `REMARKABLE_BUDDIES_PERSONALIZATION_NEXT_REQUEST=1`
+capability to the command environment. Older Buddy versions keep their existing
+report and maintenance behavior. A compatible Buddy may return `next-request`
+with verified writes when this capability is present. Without it, Buddy preserves
+the original v1 successful-write and busy behavior for older Manager versions.
 Service launch arguments stay with the service. Personalization text travels as
 encoded JSON through child/SSH stdin. Existing host trust, bound USB interface/source route, credential custody
 and change notifications remain required. Connection fingerprint must match before

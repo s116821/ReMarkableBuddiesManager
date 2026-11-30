@@ -6,6 +6,11 @@ export interface PersonalizationResult extends ObservationResult { personalizati
 export interface PersonalizationAdapter { personalization(request: PersonalizationRequest): Promise<PersonalizationResult> }
 export interface PersonalizationState { status: string; busy: boolean; report: PersonalizationReport | null; unknown: boolean }
 export { validText };
+const savedStatus: Record<PersonalizationReport['runtime_activation'], string> = {
+  'unverified': 'Saved on disk',
+  'restart-required': 'Saved on disk — restart required',
+  'next-request': 'Saved on tablet. Applies to the next request.',
+};
 const normalized = (s: string) => s.replace(/\r\n?/g, '\n');
 export function rawOffset(text: string, offset: number) {
   let raw = 0, shown = 0;
@@ -51,8 +56,8 @@ export class PersonalizationController {
       }
       const saved = report.personalization!;
       if ((operation === 'set' && (saved.text !== text || saved.enabled !== enabled)) || (operation === 'disable' && (saved.enabled || saved.text !== prior!.personalization!.text)) || (operation === 'clear' && (saved.enabled || saved.text !== ''))) throw new Error('Readback mismatch');
-      const status = operation === 'inspect' ? 'Disk setting read — running activation unverified' :
-        report.runtime_activation === 'restart-required' ? 'Saved on disk — restart required' : 'Saved on disk';
+      const status = operation === 'inspect' ?
+        'Disk setting read — running activation unverified' : savedStatus[report.runtime_activation];
       this.publish(status, report);
     } catch { if (generation === this.generation) this.publish(operation === 'inspect' ? 'Personalization report unavailable or unsupported' : 'Save outcome unknown — inspect again before retrying', null, false, operation !== 'inspect'); }
     finally { if (generation === this.generation) this.writing = false; }
