@@ -148,7 +148,8 @@ INVENTORY = r'''
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false)
 $a=@(Get-CimInstance -Namespace root/StandardCimv2 -ClassName MSFT_NetAdapter | Where-Object { $_.InterfaceGuid.ToString().Trim('{}') -eq $env:MANAGER_INTERFACE_GUID })
-if ($a.Count -ne 1) { throw 'adapter' }
+if ($a.Count -eq 0) { return 'null' }
+if ($a.Count -gt 1) { throw 'ambiguous adapter' }
 $a | Select-Object InterfaceGuid,InterfaceIndex,NetLuid,PnPDeviceID,Virtual,HardwareInterface,InterfaceOperationalStatus,MediaConnectState,PermanentAddress | ConvertTo-Json -Compress
 '''
 
@@ -163,7 +164,10 @@ def inventory(config):
         timeout=3, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
     if len(done.stdout) > LIMIT:
         raise Refusal('disconnected')
-    return json.loads(done.stdout.decode('utf-8-sig'))
+    adapter = json.loads(done.stdout.decode('utf-8-sig'))
+    if adapter is None:
+        raise Refusal('disconnected')
+    return adapter
 
 
 class Windows:
