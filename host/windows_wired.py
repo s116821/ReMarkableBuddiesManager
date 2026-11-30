@@ -205,8 +205,6 @@ def query(selected):
             if selected_row is not None:
                 raise ValueError()
             selected_row = {name: field(properties, name) for name in FIELDS}
-    if selected_row is None:
-        raise ValueError()
     raw = json.dumps(selected_row, ensure_ascii=True, separators=(',', ':')).encode('ascii')
     if len(raw) > 65536:
         raise ValueError()
@@ -228,7 +226,10 @@ def inventory(config):
         timeout=3, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
     if done.stderr or len(done.stdout) > LIMIT:
         raise Refusal('disconnected')
-    return json.loads(done.stdout.decode('ascii'))
+    adapter = json.loads(done.stdout.decode('ascii'))
+    if adapter is None:
+        raise Refusal('disconnected')
+    return adapter
 
 
 class Windows:
