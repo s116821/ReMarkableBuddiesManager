@@ -162,7 +162,9 @@
         <button class="ui-button ui-button-secondary" type="button" (click)="app.personalize('disable')" [disabled]="!app.profile().personalizationProbe || app.personalization().busy">Disable saved preference</button>
         <button class="ui-button ui-button-secondary" type="button" (click)="app.personalize('clear')" [disabled]="!app.profile().personalizationProbe || app.personalization().busy">Clear saved preference</button>
       </div>
-      <p class="ui-warning">{{ app.personalization().report?.runtime_activation === 'restart-required' ? 'Saved on disk. A qualified restart and runtime check are still required.' : 'Disk value verified. Use in the running app has not been verified.' }}</p>
+      @if (app.personalization().report?.runtime_activation !== 'next-request') {
+        <p class="ui-warning">{{ app.personalization().report?.runtime_activation === 'restart-required' ? 'Saved on disk. A qualified restart and runtime check are still required.' : 'Disk value verified. Use in the running app has not been verified.' }}</p>
+      }
     }
     <p class="text-sm text-muted">Busy can mean the app is running or another maintenance task is using its data. This editor does not stop or restart it. Your history and handwriting data are preserved.</p>
   </section>
