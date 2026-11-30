@@ -1,12 +1,13 @@
 # Personalization editor
 
-Both the local browser/helper and Electron Manager can inspect and edit the
-supported Buddy configuration field through the hard-wired SSH host adapter.
-Owning central change is `manager-personalization`. This uses the real fixed CLI
-from [Rust PR39 source ac60b62f](https://github.com/s116821/ReMarkableBuddies/pull/39)
-and its [pinned public interface](https://github.com/s116821/ReMarkableBuddiesDocs/blob/66e8d9b1cc8efd8d971174c2594d6dd05e813fdb/docs/personalization-config.md).
-Unmerged source parents and actual deployment qualification remain prerequisites;
-an older installed Buddy must refuse rather than accept a fabricated field.
+The browser helper and Electron Manager can inspect and edit personalization
+over direct USB. Existing Buddy installations that support the editor can save
+under their existing maintenance rules. A running Buddy applies the preference
+to its next accepted request when the verified save receipt says so. This
+behavior is available in the combined Buddy preview. Physical wired
+verification of the paired change remains pending.
+[Central personalization spec](https://github.com/s116821/ReMarkableBuddiesDocs/pull/220)
+· [Buddy preview change](https://github.com/s116821/ReMarkableBuddies/pull/249)
 
 Read tablet state, then Read personalization. A valid response shows the exact
 saved text and enabled flag. Save preserves valid multiline Unicode and leading
