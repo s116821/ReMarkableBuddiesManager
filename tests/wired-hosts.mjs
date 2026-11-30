@@ -7,7 +7,8 @@ import { startHelper } from '../host/browser-helper.mjs';
 import { validateResult } from '../host/observer.mjs';
 const packaged = process.argv.includes('--packaged');
 const observation = { connection_id: 'a'.repeat(64), boot_id: '11111111-1111-1111-1111-111111111111', model: 'reMarkable 1.0',
-  firmware: '3.28.0.172', firmware_conflict: false, architecture: 'armv7l', installed_version: null, provenance: 'unknown',
+  firmware: '3.28.0.172', firmware_conflict: false, architecture: 'armv7l',
+  installed_version: '0.79.0_pre9-r0', installed_firmware: '3.27.0.172', provenance: 'unknown',
   service: { LoadState: 'not-found', ActiveState: 'inactive', SubState: 'dead' } };
 const fixture = validateResult({ contract_version: 1, status: 'observed', observation });
 const root = await mkdtemp(path.join(os.tmpdir(), 'manager-wired-ui-'));
@@ -24,7 +25,10 @@ async function verify(page, expected) {
   await page.getByRole('button', { name: 'Read tablet state' }).click();
   if (expected === 'observed') {
     await page.getByTestId('tablet-model').filter({ hasText: 'reMarkable 1.0' }).waitFor();
-    assert.equal(await page.getByTestId('installed-version').textContent(), 'Unknown — installed provenance not verified');
+    const installed = page.getByTestId('installed-version');
+    assert.match(await installed.textContent(), /0\.79\.0_pre9-r0 — recorded by Vellum/);
+    assert.match(await installed.textContent(), /Signature and executable ownership unverified/);
+    assert.equal(await installed.getByRole('alert').textContent(), 'Firmware mismatch. The package requires 3.27.0.172. The tablet reports 3.28.0.172.');
     assert.equal(await page.getByRole('button', { name: 'Install unavailable' }).isDisabled(), true);
   } else await page.getByRole('heading', { name: expected === 'unconfigured' ? 'Not configured' : 'Host transport unavailable' }).waitFor();
   for (const width of [390, 1280]) {
