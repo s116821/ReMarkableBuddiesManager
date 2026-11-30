@@ -20,7 +20,7 @@ const respond = q => {
   }
   return { ...inspect(), personalization: { status: 'reported', outcome: q.operation === 'inspect' ? 'read-only' : failure ? 'unknown' : 'verified', report: {
     report_version: 1, operation: q.operation, status: failure ?? 'ok', disk_reload_verified: !failure,
-    runtime_activation: failure || q.operation === 'inspect' ? 'unverified' : 'restart-required',
+    runtime_activation: 'unverified',
     config_sha256: failure ? null : 'c'.repeat(64), personalization: failure ? null : { ...saved } } } };
 };
 async function isolate(context, origin) {
@@ -31,20 +31,20 @@ async function isolate(context, origin) {
     return route.abort();
   });
 }
-async function verify(page, setFailure, capture, readSaved) {
+async function verify(page, setFailure, capture, readSaved, savedStatus) {
  await showPanel(page,'personalization');
   await readTabletFor(page,'personalization');
   const read = page.getByRole('button', { name: 'Read personalization', exact: true }); await read.click();
   const status = page.getByTestId('personalization-status'); await status.filter({ hasText: 'activation unverified' }).waitFor();
   const field = page.getByLabel('Response preference', { exact: true }); assert.equal(await field.inputValue(), initial.text.replace(/\r\n/g, '\n'));
   await page.getByLabel('Enable this preference').check();
-  await page.getByRole('button', { name: 'Save preference', exact: true }).click(); await status.filter({ hasText: 'restart required' }).waitFor();
+  await page.getByRole('button', { name: 'Save preference', exact: true }).click(); await expect(status).toHaveText(savedStatus);
   assert.equal((await readSaved()).text, initial.text);
   await field.evaluate(el => { el.selectionStart = el.selectionEnd = el.value.length; const data = new DataTransfer(); data.setData('text/plain', '\r\n Pasted 🦊\r\n '); el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); });
-  await page.getByRole('button', { name: 'Save preference', exact: true }).click(); await status.filter({ hasText: 'restart required' }).waitFor();
+  await page.getByRole('button', { name: 'Save preference', exact: true }).click(); await expect(status).toHaveText(savedStatus);
   assert.match(await field.inputValue(), /Pasted 🦊/);
   await expect.poll(async () => (await readSaved()).text).toBe(initial.text + '\r\n Pasted 🦊\r\n ');
-  await page.getByRole('button', { name: 'Disable saved preference', exact: true }).click(); await status.filter({ hasText: 'restart required' }).waitFor();
+  await page.getByRole('button', { name: 'Disable saved preference', exact: true }).click(); await expect(status).toHaveText(savedStatus);
   await expect(page.getByLabel('Enable this preference')).not.toBeChecked(); assert.match(await field.inputValue(), /Pasted/);
   for (const width of [390,1280]) { await page.setViewportSize({ width, height: 1000 }); assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true); }
   await page.locator('#personalization-title').scrollIntoViewIfNeeded(); await capture();
@@ -52,7 +52,7 @@ async function verify(page, setFailure, capture, readSaved) {
   await setFailure(null); await read.click(); await status.filter({ hasText: 'activation unverified' }).waitFor();
   await setFailure('busy'); await page.getByRole('button', { name: 'Save preference', exact: true }).click(); await status.filter({ hasText: 'busy' }).waitFor();
   await setFailure(null); await read.click(); await status.filter({ hasText: 'activation unverified' }).waitFor();
-  await page.getByRole('button', { name: 'Clear saved preference', exact: true }).click(); await status.filter({ hasText: 'restart required' }).waitFor(); await expect(field).toHaveValue('');
+  await page.getByRole('button', { name: 'Clear saved preference', exact: true }).click(); await expect(status).toHaveText(savedStatus); await expect(field).toHaveValue('');
   await disconnectFor(page,'personalization'); assert.equal(await field.count(),0); assert.equal(await read.isDisabled(),true);
   assert.equal(await page.evaluate(() => typeof window.require),'undefined'); assert.equal(await page.evaluate(() => typeof window.process),'undefined');
 }
@@ -60,7 +60,7 @@ const helper = await startHelper({ root: path.resolve('dist/manager/browser'), o
 const browser = await chromium.launch();
 try {
   const context = await browser.newContext(); await isolate(context, helper.origin); const page = await context.newPage(); await page.goto(helper.origin+'/preview/');
-  await verify(page, async v => { failure=v; }, () => page.screenshot({ path:'test-results/personalization-browser.png',fullPage:true }), async () => saved);
+  await verify(page, async v => { failure=v; }, () => page.screenshot({ path:'test-results/personalization-browser.png',fullPage:true }), async () => saved, 'Saved on disk');
   console.log('browser synthetic configuration UI: inspect/exact text/paste/save/disable/clear/conflict/disconnect/390+1280 pass');
 } finally { await browser.close(); await helper.close(); }
 const packaged = process.argv.includes('--packaged');
@@ -82,6 +82,6 @@ try {
   await verify(page,v=>app.evaluate((_electron,v)=>{globalThis.preferenceFailure=v;},v),async()=>{
     const png=await app.evaluate(async({BrowserWindow})=>{const image=await BrowserWindow.getAllWindows()[0].webContents.capturePage(undefined,{stayHidden:true,stayAwake:true});if(image.isEmpty())throw Error('Empty native image');return image.toPNG().toString('base64');});
     await writeFile(`test-results/personalization-desktop${packaged?'-packaged':''}.png`,Buffer.from(png,'base64'));
-  }, () => app.evaluate(() => globalThis.preference));
+  }, () => app.evaluate(() => globalThis.preference), 'Saved on disk — restart required');
   console.log(`${packaged?'packaged ':''}Electron synthetic configuration UI and actual invalid-argument refusal pass; no live tablet/runtime activation proof`);
 } finally {await app.close();await rm(folder,{recursive:true,force:true});}

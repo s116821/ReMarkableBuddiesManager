@@ -51,7 +51,9 @@ export class PersonalizationController {
       }
       const saved = report.personalization!;
       if ((operation === 'set' && (saved.text !== text || saved.enabled !== enabled)) || (operation === 'disable' && (saved.enabled || saved.text !== prior!.personalization!.text)) || (operation === 'clear' && (saved.enabled || saved.text !== ''))) throw new Error('Readback mismatch');
-      this.publish(operation === 'inspect' ? 'Disk setting read — running activation unverified' : 'Saved on disk — restart required', report);
+      const status = operation === 'inspect' ? 'Disk setting read — running activation unverified' :
+        report.runtime_activation === 'restart-required' ? 'Saved on disk — restart required' : 'Saved on disk';
+      this.publish(status, report);
     } catch { if (generation === this.generation) this.publish(operation === 'inspect' ? 'Personalization report unavailable or unsupported' : 'Save outcome unknown — inspect again before retrying', null, false, operation !== 'inspect'); }
     finally { if (generation === this.generation) this.writing = false; }
   }

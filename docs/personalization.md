@@ -17,12 +17,11 @@ not16,384 characters, and NUL or malformed Unicode refuses. Disable retains the
 saved text; Clear resets it to empty and disabled. These actions preserve other
 configuration, conversations and learned handwriting records.
 
-A successful mutation says **Saved on disk — restart required**. It verifies
-only the backend's configuration readback. Inspect says running activation is
-unverified. The editor never stops/restarts a service, queries a Buddy admin API,
-or claims the setting applied to a running/in-flight/next request. A held runtime
-or maintenance lease reports busy: use the separately qualified manual maintenance
-procedure before writing. This increment does not implement controlled restart.
+A successful change confirms the configuration readback as **Saved on disk**.
+Manager shows **restart required** when an installed Buddy reports that
+requirement. The save and read actions leave the running service's use of the
+preference unverified. A busy response can indicate a held runtime or maintenance
+lease. Follow the existing maintenance procedure if required by that installation.
 
 Every mutation uses the whole-config revision from the last valid inspection and
 binds to the observed wired connection/boot identity. Concurrent changes require
