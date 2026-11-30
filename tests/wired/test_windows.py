@@ -78,9 +78,16 @@ class WindowsFixtures(unittest.TestCase):
         self.assertEqual(json.loads(query(CONFIG['interface_guid']))['NetLuid'], 9007199254740993)
         self.assertEqual(calls.count(('create',)), 2)
 
-    def test_com_inventory_missing_ambiguous_malformed_and_oversize_refuse(self):
+    def test_com_inventory_reports_no_match_when_selected_adapter_is_absent(self):
+        other = dict(ADAPTER, InterfaceGuid='{22222222-2222-2222-2222-222222222222}', NetLuid='1234')
+        for rows in ([], [other]):
+            with self.subTest(adapters=len(rows)):
+                query, _ = inventory_query(rows)
+                self.assertIsNone(json.loads(query(CONFIG['interface_guid'])))
+
+    def test_com_inventory_ambiguous_malformed_and_oversize_refuse(self):
         good = dict(ADAPTER, NetLuid='1234')
-        for rows in ([], [good, good], [dict(good, InterfaceGuid=None)]):
+        for rows in ([good, good], [dict(good, InterfaceGuid=None)]):
             query, _ = inventory_query(rows)
             with self.assertRaises(ValueError): query(CONFIG['interface_guid'])
         for name, value in [('NetLuid', str(2**64)), ('NetLuid', '-1'), ('NetLuid', '01'),
@@ -223,6 +230,11 @@ class WindowsFixtures(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform == 'win32', 'actual Windows APIs')
 class WindowsNative(unittest.TestCase):
+    def test_absent_configured_interface_reports_disconnected(self):
+        with self.assertRaises(o.Refusal) as failure:
+            w.inventory({'interface_guid': '00000000-0000-0000-0000-000000000000'})
+        self.assertEqual(failure.exception.status, 'disconnected')
+
     def test_actual_inventory_child_timeout_reaps_process_without_device_contact(self):
         children = []
         real_popen = subprocess.Popen
