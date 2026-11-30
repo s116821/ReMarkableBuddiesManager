@@ -116,10 +116,15 @@ Headless Linux host checks require `xvfb-run -a`. Fixtures use local synthetic
 SSH/SFTP peers and explicitly substituted host adapters; CI never accesses a
 physical tablet. Both browser/helper and unpackaged/packaged Electron paths are
 checked. The shipped Windows v0.41.2 browser helper and Electron both observed
-an RM2 over direct USB on November 25, 2026. That release predates the Installed
-Buddy package display, which has modeled checks and awaits physical USB
-readback. Broader hardware, cable and competing-route checks have separate
-validation.
+an RM2 over direct USB on November 25, 2026, before the Installed Buddy package
+display was added.
+
+In a later Windows USB check, the packaged Electron and paired browser candidate
+at `c01b0e7e` both read RM2 firmware `3.29.2.1`, showed Buddy `0.79.0_pre9-r0`
+recorded by Vellum, and reported the service missing and inactive. Both flagged
+the package's exact firmware requirement of `3.28.0.172` and kept installation
+disabled. Broader hardware, cable and competing-route checks have separate
+validation. [Windows package display verification](https://github.com/s116821/ReMarkableBuddiesManager/pull/90#issuecomment-7276291370)
 
 Linux RM1 development observation was read-only on October 8, 2026: model
 reMarkable 1.0, firmware 3.28.0.172, architecture armv7l, absent/inactive Buddy
