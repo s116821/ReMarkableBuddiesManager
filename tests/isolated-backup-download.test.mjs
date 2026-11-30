@@ -133,13 +133,18 @@ test('notebook download binds the archive family to the oracle and excludes devi
       notebook_feature: 1, feedback_feature: false, selected_feature: false, target_feature: {}});
     delete manifest.config_snapshot;
   }
-  const accepted = fixture({manifestChange: notebook, completeMedia: true});
+  const accepted = fixture({manifestChange(manifest) {
+    notebook(manifest);
+    manifest.retained_authors = {['4'.repeat(64)]: 'cc9f7914-b618-44af-b962-48e951fda4fe'};
+  }, completeMedia: true});
   const result = await accepted.run();
   assert.equal(result.status, 'verified');
   assert.equal(result.inspection.format, 6);
   assert.equal(result.inspection.objects, 2);
-  assert.doesNotMatch(JSON.stringify(result), /origin_actor|target_feature/);
-  await accepted.worker.release(operation, reference);
+  assert.doesNotMatch(JSON.stringify(result), /originActor|origin_actor|target_feature|retained_authors|cc9f7914/);
+  assert.equal((await accepted.worker.handoff(operation, reference, async member => {
+    assert.equal(member.originActor, root.backup);
+  })).status, 'handed-off');
 
   const mismatched = fixture({manifestChange: notebook, completeMedia: true});
   mismatched.report.data.isolated_package.data.format = 1;
@@ -150,6 +155,14 @@ test('notebook download binds the archive family to the oracle and excludes devi
   }});
   assert.equal((await configured.run()).status, 'invalid');
   assert.ok(!configured.events.includes('verify'));
+  for (const authors of [{}, {['4'.repeat(64)]: root.backup}]) {
+    const invalid = fixture({manifestChange(manifest) {
+      notebook(manifest);
+      manifest.retained_authors = authors;
+    }, completeMedia: true});
+    assert.equal((await invalid.run()).status, 'invalid');
+    assert.ok(!invalid.events.includes('verify'));
+  }
 });
 
 test('unavailable stage, verifier, or disk refuses before any binding call', async () => {

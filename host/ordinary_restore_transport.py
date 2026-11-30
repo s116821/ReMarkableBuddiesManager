@@ -12,7 +12,8 @@ MAX_REQUEST = 24576
 MAX_RESPONSE = 16384
 PREFIX = '/usr/bin/env -i HOME=/home/root PATH=/opt/bin:/usr/bin:/bin REMARKABLE_BUDDIES_CONFIG=/home/root/.config/remarkable-buddies/config.json /opt/bin/reader-buddy --restore-operation '
 SELECTORS = {'prepare': 1, 'apply': 1, 'status': 1,
-             'prepare-notebook': 2, 'apply-notebook': 2, 'status-notebook': 2}
+             'prepare-notebook': 2, 'apply-notebook': 2, 'status-notebook': 2,
+             'prepare-replacement': 3, 'apply-replacement': 3, 'status-replacement': 3}
 
 
 def parse(raw, limit):
@@ -74,7 +75,8 @@ def intent(value, source, version=1):
             or not all(digest(value[k]) for k in fields if k.endswith('sha256') and k != 'staged_configuration_sha256')
             or value['staged_configuration_sha256'] is not None and not digest(value['staged_configuration_sha256'])
             or type(value['complete_media']) is not bool
-            or version == 2 and value['complete_media'] is not True
+            or version != 1 and value['complete_media'] is not True
+            or version == 3 and value['staged_configuration_sha256'] is not None
             or value['config_path_sha256'] != path_hash('config', '/home/root/.config/remarkable-buddies/config.json')
             or value['source_path_sha256'] != path_hash('source', source)):
         raise ValueError('intent refused')
@@ -93,7 +95,7 @@ def request(raw):
         raise ValueError('input refused')
     body = parse(decoded, 16384)
     version = SELECTORS[v['selector']]
-    if v['selector'] in ('prepare', 'prepare-notebook'):
+    if v['selector'] in ('prepare', 'prepare-notebook', 'prepare-replacement'):
         exact(body, 'restore_version operation source')
         if (type(body['restore_version']) is not int or body['restore_version'] != version
                 or not uuid(body['operation']) or not source_path(body['source'])):

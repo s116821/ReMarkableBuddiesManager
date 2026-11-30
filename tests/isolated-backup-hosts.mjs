@@ -323,11 +323,12 @@ async function verifyPreferences(page, control) {
   assert.equal((await control.snapshot()).releases, 2);
 }
 
-async function verifyRestore(page, snapshot, setup, format = 1) {
+async function verifyRestore(page, snapshot, setup, format = 1, replacement = false) {
   const button = name => page.getByRole('button', {name, exact: true});
   const notebook = format === 6;
   const prefix = notebook ? 'notebook-restore' : 'ordinary-restore';
-  const selectors = ops => ops.map(op => notebook ? op + '-notebook' : op);
+  const suffix = replacement ? '-replacement' : notebook ? '-notebook' : '';
+  const selectors = ops => ops.map(op => op + suffix);
   await readTabletFor(page,setup ? 'setup' : 'cloud');
   if (setup) {
     await button('Review first configuration').click();
@@ -356,6 +357,7 @@ async function verifyRestore(page, snapshot, setup, format = 1) {
   await preview.click();
   const confirm = button(notebook ? 'Confirm notebook restore' : 'Confirm restore');
   await expect(confirm).toBeEnabled();
+  if (replacement) await expect(page.getByTestId(prefix + '-status')).toContainText('connected replacement tablet');
   await expect(page.getByTestId(prefix + '-preview')).toContainText(notebook ? 'Archive media: complete' : 'some media is not included');
   await expect(page.getByTestId(prefix + '-preview')).toContainText('Saved settings included: no');
   await expect(page.locator('#' + prefix + '-source')).toHaveValue('');
@@ -369,6 +371,7 @@ async function verifyRestore(page, snapshot, setup, format = 1) {
   await button(notebook ? 'Check this notebook restore' : 'Check this restore').click();
   await expect(page.getByTestId(prefix + '-inspection')).toBeVisible();
   const checked = await snapshot();
+  assert.equal(checked.modeReads, notebook ? 1 : 0);
   assert.deepEqual(checked.restoreSelectors, selectors(['prepare', 'apply', 'status']));
   assert.deepEqual(checked.staged, ['receive', 'check', 'check', 'check', 'release']);
   assert.equal(checked.restoreStatus, checked.restoreApply);
@@ -411,7 +414,7 @@ async function verifySourcePreferences(profile, env, format = 1) {
     await app.evaluate(() => globalThis.backupPreferencesFixture.load());
     if (format === 1) await verifyPreferences(page, {snapshot: () => app.evaluate(() => globalThis.backupPreferencesFixture.snapshot()),
       setNoChange: value => app.evaluate((_electron, value) => globalThis.backupPreferencesFixture.setNoChange(value), value)});
-    await verifyRestore(page, () => app.evaluate(() => globalThis.backupPreferencesFixture.snapshot()), undefined, format);
+    await verifyRestore(page, () => app.evaluate(() => globalThis.backupPreferencesFixture.snapshot()), undefined, format, format === 6);
   } finally { await app.close(); }
 }
 

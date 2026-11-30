@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import path from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
 import {strictJson} from './strict-json.mjs';
+import {basicUuid} from './basic-settings-protocol.mjs';
 
 const MiB = 1024 * 1024;
 const MAX_MARKER = 16384;
@@ -56,10 +57,20 @@ function inventory(bytes) {
   });
   const fields = ['format', 'manifests', 'objects', 'complete_media'];
   const configuration = Object.hasOwn(manifest ?? {}, 'config_snapshot');
+  const hasAuthors = Object.hasOwn(manifest ?? {}, 'retained_authors');
   const ordinary = manifest?.format === 1 && exact(manifest, ...fields, 'config_snapshot');
   const notebook = manifest?.format === 6 && exact(manifest, ...fields, 'origin_actor', 'origin_generation',
     'notebook_feature', 'feedback_feature', 'selected_feature', 'target_feature',
-    ...(configuration ? ['config_snapshot'] : []));
+    ...(configuration ? ['config_snapshot'] : []), ...(hasAuthors ? ['retained_authors'] : []));
+  if (notebook) {
+    require(basicUuid(manifest.origin_actor));
+    if (hasAuthors) {
+      const authors = manifest.retained_authors;
+      require(authors && typeof authors === 'object' && !Array.isArray(authors) &&
+        uint(Object.keys(authors).length, MAX_ITEMS, 1) &&
+        Object.entries(authors).every(([id, actor]) => digest(id) && basicUuid(actor) && actor !== manifest.origin_actor));
+    }
+  }
   require((ordinary || notebook) && !lexicalRefusals.has(manifest) &&
     (!configuration || manifest.config_snapshot === null) &&
     typeof manifest.complete_media === 'boolean' &&
@@ -70,7 +81,7 @@ function inventory(bytes) {
     require(objectRef(ref, MAX_OBJECT) && !lexicalRefusals.has(ref) && !seen.has(ref.sha256));
     seen.add(ref.sha256);
   }
-  return {format: manifest.format, objects: manifest.objects, manifests: manifest.manifests.length,
+  return {format: manifest.format, originActor: notebook ? manifest.origin_actor : null, objects: manifest.objects, manifests: manifest.manifests.length,
     completeMedia: manifest.complete_media};
 }
 
@@ -325,6 +336,7 @@ export class IsolatedBackupDownload {
       await this.#authority(job);
       this.#check(job);
       job.inspection = inspection;
+      job.originActor = manifest.originActor;
       return reply('verified', {...inspection});
     } catch (error) {
       // A stage factory may lose its child after directory creation but before
@@ -424,7 +436,7 @@ export class IsolatedBackupDownload {
           return reading;
         };
         try {
-          await consume({operation, reference, inspection: {...job.inspection}, files, components, readFile, ...this.#options(job, 0)});
+          await consume({operation, reference, inspection: {...job.inspection}, originActor: job.originActor, files, components, readFile, ...this.#options(job, 0)});
         } finally {
           reader.abort();
           if (reading) {

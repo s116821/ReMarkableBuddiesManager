@@ -56,7 +56,22 @@ export class OrdinaryRestoreController{
   }};
  }
  dispose(){this.clear();for(const t of this.expiryTimers.values())clearTimeout(t);this.expiryTimers.clear();}
- private accept(v:RestoreView){let retained=this.rows(v.retained);if(v.reference&&(['restored','desired-generation-observed'].includes(v.state)||v.state==='not-dispatched'&&!v.retained.some(r=>r.reference===v.reference))){this.retire(v.reference);retained=retained.filter(r=>r.reference!==v.reference);}if(v.reference&&['unsupported','unavailable'].includes(v.state)&&!v.retained.some(r=>r.reference===v.reference))retained=retained.map(r=>r.reference===v.reference?{...r,status_available:false}:r);this.publish({busy:false,view:v,retained,status:labels[v.state]??'Ordinary restore unavailable'});}
+ private accept(view: RestoreView) {
+  let retained = this.rows(view.retained);
+  const hasOriginal = view.retained.some(row => row.reference === view.reference);
+  if (view.reference && (['restored', 'desired-generation-observed'].includes(view.state) ||
+      (view.state === 'not-dispatched' && !hasOriginal))) {
+   this.retire(view.reference);
+   retained = retained.filter(row => row.reference !== view.reference);
+  }
+  if (view.reference && ['unsupported', 'unavailable'].includes(view.state) && !hasOriginal) {
+   retained = retained.map(row => row.reference === view.reference ? {...row, status_available: false} : row);
+  }
+  const status = view.state === 'ready' && view.report?.operation === 'prepare-replacement'
+   ? 'Ready to restore this backup onto the connected replacement tablet. Confirm to import its history.'
+   : labels[view.state] ?? 'Ordinary restore unavailable';
+  this.publish({busy: false, view, retained, status});
+ }
  private unknown(reference:string,tablet:TabletObservation){const row:RestoreRetained={reference,connection_id:tablet.connection_id,boot_id:tablet.boot_id,state:'unknown',apply_outcome:'unknown',status_available:(this.expiries.get(reference)??0)>this.now()};this.publish({busy:false,view:{state:'unknown',reference,preview:null,inspection:null,report:null,apply_outcome:'unknown',retained:[row]},retained:this.rows([row]),status:labels['unknown']});}
  private armReady(view:RestoreView,target:Omit<Target,'reference'>,deadline:number,generation:number){
   const reference=view.reference;
