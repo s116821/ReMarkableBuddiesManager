@@ -82,7 +82,22 @@ async function verify(page, publish, host, capture = () => page.screenshot({ pat
   console.log(`${host}: actual sandbox/shared UI with explicit synthetic auth-state responses; no live Google proof`);
 }
 async function verifyTabletDrive(page, peer, host) {
-  await readTabletFor(page, 'drive');
+  await readTabletFor(page, 'backup-setup');
+  const backup = page.getByRole('region', {name: 'Enable device backup'});
+  const backupStatus = backup.getByTestId('backup-enable-status');
+  const reviewBackup = backup.getByRole('button', {name: 'Review backup setup', exact: true});
+  const enableBackup = backup.getByRole('button', {name: 'Enable isolated backup', exact: true});
+  const reviewStorage = page.getByRole('button', {name: 'Review saved backup', exact: true});
+  const prepareStorage = page.getByRole('button', {name: 'Prepare cloud storage', exact: true});
+  await reviewBackup.click();
+  await expect(backupStatus).toContainText('Save Local-only mode');
+  assert.deepEqual((await peer.snapshot()).modeWrites, []);
+  await backup.getByRole('button', {name: 'Save Local-only', exact: true}).click();
+  await expect(backupStatus).toContainText('Local-only mode was saved');
+  await reviewBackup.click();
+  await expect(backupStatus).toContainText('Connect this tablet to Google Drive');
+  await expect(enableBackup).toHaveCount(0);
+  await backup.getByRole('button', {name: 'Open Google account', exact: true}).click();
   const panel = page.getByTestId('tablet-drive-setup');
   const status = panel.getByTestId('tablet-drive-status');
   const connect = panel.getByRole('button', {name: 'Connect this tablet…', exact: true});
@@ -166,7 +181,45 @@ async function verifyTabletDrive(page, peer, host) {
     assert.equal(serialized.includes(privateValue), false, privateValue);
     await expect(panel).not.toContainText(privateValue);
   }
-  console.log(host + ': Tablet connection confirmation, original readback and navigation with synthetic peers');
+
+  await showPanel(page, 'backup-setup');
+  await reviewBackup.click();
+  await expect(backupStatus).toContainText('Drive connection is verified');
+  await expect(enableBackup).toBeEnabled();
+  assert.equal((await peer.snapshot()).modeWrites.length, 1);
+  const grantBinding = pending.originals[0].readback.desired.binding_sha256;
+  await peer.changeBinding('f'.repeat(64));
+  await enableBackup.click();
+  await expect(backupStatus).toContainText('The change was not saved');
+  assert.equal((await peer.snapshot()).modeWrites.length, 1);
+  await peer.changeBinding(grantBinding);
+  await reviewBackup.click();
+  await enableBackup.click();
+  await expect(backupStatus).toContainText('Backup mode was saved');
+  await expect(prepareStorage).toHaveCount(0);
+  const enabled = await peer.snapshot();
+  assert.deepEqual(enabled.modeWrites.map(write => write.choice.kind), ['local-only', 'isolated-backup']);
+  assert.equal(enabled.modeWrites[0].expected.actor, enabled.modeWrites[1].expected.actor);
+  assert.equal(enabled.modeWrites[1].choice.binding_sha256, grantBinding);
+  assert.deepEqual(enabled.rootWrites, []);
+  await expect(backup).not.toContainText(enabled.modeWrites[1].choice.binding_sha256);
+
+  await reviewStorage.click();
+  await prepareStorage.click();
+  await expect(page.getByTestId('isolated-root-status')).toContainText('Cloud storage verified for the current saved backup');
+  assert.equal((await peer.snapshot()).rootWrites.length, 1);
+
+  await peer.loseNextChoice();
+  await reviewBackup.click();
+  await enableBackup.click();
+  await expect(backupStatus).toContainText('Save not confirmed');
+  await expect(reviewStorage).toBeDisabled();
+  await reviewBackup.click();
+  await expect(enableBackup).toHaveCount(0);
+  const uncertain = await peer.snapshot();
+  assert.equal(uncertain.modeWrites.length, 3);
+  assert.equal(uncertain.rootWrites.length, 1);
+  console.log(host + ': Explicit Local-only, tablet grant readback, isolated mode choice, separate provisioning and lost choice with synthetic peers');
 }
 
 function captureTabletDriveReplies(server) {
@@ -219,7 +272,7 @@ const fixtureAuth = Object.assign(browserTablet.auth, {
   revoke: async id => { assert.equal(id, '1'.repeat(64)); return value = { ...connected(), status: 'revocation-unconfirmed', authorizationId: null, error: 'revocation-unconfirmed' }; }
 });
 const helper = await startHelper({ root: path.resolve('dist/manager/browser'), observer: browserTablet.observer,
-  driveAuth: fixtureAuth, isolatedRootStore: {isolatedRootOperations: () => ({value: null, digest: null})} });
+  driveAuth: fixtureAuth, isolatedRootStore: browserTablet.rootStore });
 const browser = await chromium.launch();
 try {
   const context = await browser.newContext(); await isolate(context, helper.origin);
@@ -301,6 +354,9 @@ try {
     for (const name of ['tabletDriveOperations', 'saveTabletDriveOperations']) {
       DriveStore.prototype[name] = (...args) => peers.store[name](...args);
     }
+    for (const name of ['isolatedRootOperations', 'appendIsolatedRootOperation']) {
+      DriveStore.prototype[name] = (...args) => peers.rootStore[name](...args);
+    }
     WiredObserver.prototype.observe = async function () {
       const result = await peers.observer.observe();
       this.lastObservation = result.observation;
@@ -325,6 +381,8 @@ try {
     holdBegin: () => app.evaluate(() => globalThis.tabletDriveFixture.holdBegin()),
     releaseBegin: () => app.evaluate(() => globalThis.tabletDriveFixture.releaseBegin()),
     releaseApply: () => app.evaluate(() => globalThis.tabletDriveFixture.releaseApply()),
+    loseNextChoice: () => app.evaluate(() => globalThis.tabletDriveFixture.loseNextChoice()),
+    changeBinding: binding => app.evaluate((_electron, value) => globalThis.tabletDriveFixture.changeBinding(value), binding),
     snapshot: () => app.evaluate(() => globalThis.tabletDriveFixture.snapshot()),
     replies: () => app.evaluate(() => globalThis.tabletDriveFixture.replies)
   }, host);

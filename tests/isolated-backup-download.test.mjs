@@ -82,7 +82,7 @@ function fixture({
   const report = {report_version: 1, operation: 'inspect-isolated', status: 'ok', incomplete: !completeMedia,
     activation_performed: false, data: {isolated_package: {
       marker_sha256: selection.marker.sha256, data_backup: components.data, portable_configuration: components.preferences,
-      declared_settings: 0, data: {format: 1, manifests: 1, objects: source.length - 2,
+      declared_settings: 0, data: {format: manifest.format, manifests: 1, objects: source.length - 2,
         selected_scopes: 0, selection_receipts: 0, complete_media: completeMedia, configuration_included: false},
     }}};
   const verifier = {
@@ -125,6 +125,44 @@ test('complete exact staging, zero-byte object, marker last and one private hand
   assert.equal(f.events.at(-1), 'release');
   assert.equal(f.staged.size, 0);
   assert.equal((await f.worker.handoff(operation, reference, () => assert.fail())).status, 'invalidated');
+});
+
+test('notebook download binds the archive family to the oracle and excludes device configuration', async () => {
+  function notebook(manifest) {
+    Object.assign(manifest, {format: 6, origin_actor: root.backup, origin_generation: root.backup,
+      notebook_feature: 1, feedback_feature: false, selected_feature: false, target_feature: {}});
+    delete manifest.config_snapshot;
+  }
+  const accepted = fixture({manifestChange(manifest) {
+    notebook(manifest);
+    manifest.retained_authors = {['4'.repeat(64)]: 'cc9f7914-b618-44af-b962-48e951fda4fe'};
+  }, completeMedia: true});
+  const result = await accepted.run();
+  assert.equal(result.status, 'verified');
+  assert.equal(result.inspection.format, 6);
+  assert.equal(result.inspection.objects, 2);
+  assert.doesNotMatch(JSON.stringify(result), /originActor|origin_actor|target_feature|retained_authors|cc9f7914/);
+  assert.equal((await accepted.worker.handoff(operation, reference, async member => {
+    assert.equal(member.originActor, root.backup);
+  })).status, 'handed-off');
+
+  const mismatched = fixture({manifestChange: notebook, completeMedia: true});
+  mismatched.report.data.isolated_package.data.format = 1;
+  assert.equal((await mismatched.run()).status, 'verification-failed');
+  const configured = fixture({manifestChange(manifest) {
+    notebook(manifest);
+    manifest.config_snapshot = {runtime: 'private'};
+  }});
+  assert.equal((await configured.run()).status, 'invalid');
+  assert.ok(!configured.events.includes('verify'));
+  for (const authors of [{}, {['4'.repeat(64)]: root.backup}]) {
+    const invalid = fixture({manifestChange(manifest) {
+      notebook(manifest);
+      manifest.retained_authors = authors;
+    }, completeMedia: true});
+    assert.equal((await invalid.run()).status, 'invalid');
+    assert.ok(!invalid.events.includes('verify'));
+  }
 });
 
 test('unavailable stage, verifier, or disk refuses before any binding call', async () => {

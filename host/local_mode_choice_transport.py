@@ -59,9 +59,15 @@ def original(value, selector):
             raise ValueError('input refused')
     else:
         exact(value, 'operation expected choice')
-        exact(value['choice'], 'kind')
-        if value['choice']['kind'] != 'local-only':
-            raise ValueError('input refused')
+        choice = value['choice']
+        if isinstance(choice, dict) and choice.get('kind') == 'isolated-backup':
+            exact(choice, 'kind binding_sha256')
+            if not digest(choice['binding_sha256']):
+                raise ValueError('input refused')
+        else:
+            exact(choice, 'kind')
+            if choice['kind'] != 'local-only':
+                raise ValueError('input refused')
     exact(value['expected'], 'actor sha256')
     if (not uuid(value['operation']) or not uuid(value['expected']['actor'])
             or not digest(value['expected']['sha256'])):

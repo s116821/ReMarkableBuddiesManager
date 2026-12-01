@@ -146,13 +146,16 @@ app.whenReady().then(async () => {
   notebook=new NotebookArchiveHost({observer:rawObserver,io,beforeIO:()=>invalidatePeers(notebook)});
   handwriting=new HandwritingRecordsHost({observer:rawObserver,io,beforeIO:()=>invalidatePeers(handwriting)});
   localMode=new LocalModeChoiceHost({observer:rawObserver,io,beforeIO:()=>invalidatePeers(localMode)});
-  isolatedRoot=new IsolatedRootHost({observer:rawObserver,io,beforeIO:()=>invalidatePeers(isolatedRoot)});
+  isolatedRoot=new IsolatedRootHost({observer:rawObserver,io,beforeIO:()=>invalidatePeers(isolatedRoot),
+    hasUnconfirmedBackup:connectionId=>localMode.hasUnconfirmedBackup(connectionId)});
   const {driveAuth, isolatedBackup} = backupComposition;
   tabletDrive = new TabletDriveSetupHost({observer: rawObserver, driveAuth, io, beforeIO: () => invalidatePeers(tabletDrive)});
   const {IsolatedBackupPreferences, isManagerMainFrame, watchBackupDocument,
     registerIsolatedBackupHandler, registerPortableConfigurationHandler} =
     await import(pathToFileURL(path.join(hostRoot, 'isolated-backup-preferences.mjs')).href);
-  const backupPreferences = new IsolatedBackupPreferences({composition: backupComposition, isolatedBackup, portable, observer: rawObserver, restore});
+  const backupPreferences = new IsolatedBackupPreferences({
+    composition: backupComposition, isolatedBackup, portable, observer: rawObserver, restore, notebookRestore,
+  });
   const { ManagerDownloads } = await import(pathToFileURL(path.join(hostRoot, 'manager-downloads.mjs')).href);
   const downloads = new ManagerDownloads();
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));

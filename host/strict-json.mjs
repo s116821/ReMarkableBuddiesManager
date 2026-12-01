@@ -1,4 +1,11 @@
 const fail = code => { throw new Error(code); };
+// Private CLI reports contain one newline-terminated JSON document without a UTF-8 BOM.
+export function strictJsonLine(bytes) {
+  if (bytes.at(-1) !== 10 || bytes.indexOf(10) !== bytes.length - 1 ||
+      (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf)) fail('invalid-json-line');
+  return strictJson(bytes);
+}
+
 // JSON.parse alone loses duplicate object members. Scan the same valid JSON first.
 export function strictJson(bytes) {
   const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);

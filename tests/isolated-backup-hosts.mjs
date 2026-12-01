@@ -323,8 +323,12 @@ async function verifyPreferences(page, control) {
   assert.equal((await control.snapshot()).releases, 2);
 }
 
-async function verifyRestore(page, snapshot, setup) {
+async function verifyRestore(page, snapshot, setup, format = 1, replacement = false) {
   const button = name => page.getByRole('button', {name, exact: true});
+  const notebook = format === 6;
+  const prefix = notebook ? 'notebook-restore' : 'ordinary-restore';
+  const suffix = replacement ? '-replacement' : notebook ? '-notebook' : '';
+  const selectors = ops => ops.map(op => op + suffix);
   await readTabletFor(page,setup ? 'setup' : 'cloud');
   if (setup) {
     await button('Review first configuration').click();
@@ -351,29 +355,34 @@ async function verifyRestore(page, snapshot, setup) {
   await expect(preview).toBeEnabled();
   const releasesBeforePreview = (await snapshot()).releases;
   await preview.click();
-  const confirm = button('Confirm restore');
+  const confirm = button(notebook ? 'Confirm notebook restore' : 'Confirm restore');
   await expect(confirm).toBeEnabled();
-  await expect(page.getByTestId('ordinary-restore-preview')).toContainText('some media is not included');
-  await expect(page.getByTestId('ordinary-restore-preview')).toContainText('Saved settings included: no');
-  await expect(page.locator('#ordinary-restore-source')).toHaveValue('');
+  if (replacement) {
+    await expect(page.getByTestId(prefix + '-status')).toContainText('connected replacement tablet');
+    await expect(page.locator('section[aria-labelledby="notebook-restore-title"]')).toContainText('The replacement must have empty, initialized Buddy storage.');
+  }
+  await expect(page.getByTestId(prefix + '-preview')).toContainText(notebook ? 'Archive media: complete' : 'some media is not included');
+  await expect(page.getByTestId(prefix + '-preview')).toContainText('Saved settings included: no');
+  await expect(page.locator('#' + prefix + '-source')).toHaveValue('');
   const prepared = await snapshot();
-  assert.deepEqual(prepared.restoreSelectors, ['prepare']);
+  assert.deepEqual(prepared.restoreSelectors, selectors(['prepare']));
   assert.deepEqual(prepared.staged, ['receive', 'check', 'check']);
   assert.equal(prepared.releases, releasesBeforePreview + 1);
   assert.doesNotMatch(await page.locator('body').innerText(), /private-backup-restore/);
   await confirm.click();
-  await expect(page.getByTestId('ordinary-restore-original')).toBeVisible();
-  await button('Check this restore').click();
-  await expect(page.getByTestId('ordinary-restore-inspection')).toBeVisible();
+  await expect(page.getByTestId(prefix + '-original')).toBeVisible();
+  await button(notebook ? 'Check this notebook restore' : 'Check this restore').click();
+  await expect(page.getByTestId(prefix + '-inspection')).toBeVisible();
   const checked = await snapshot();
-  assert.deepEqual(checked.restoreSelectors, ['prepare', 'apply', 'status']);
+  assert.equal(checked.modeReads, notebook ? 1 : 0);
+  assert.deepEqual(checked.restoreSelectors, selectors(['prepare', 'apply', 'status']));
   assert.deepEqual(checked.staged, ['receive', 'check', 'check', 'check', 'release']);
   assert.equal(checked.restoreStatus, checked.restoreApply);
 }
 
-async function verifySourcePreferences(profile, env) {
-  const fixture = await backupPreferencesFixture(profile);
-  const setup = firstConfigurationFixture(fixture.observer);
+async function verifySourcePreferences(profile, env, format = 1) {
+  const fixture = await backupPreferencesFixture(profile, {format});
+  const setup = format === 1 ? firstConfigurationFixture(fixture.observer) : undefined;
   try {
     const helper = await startHelper({root: path.resolve('dist/manager/browser'),
       backupComposition: fixture.composition, observer: fixture.observer, backupRestoreDestination: fixture.restoreDestination});
@@ -384,16 +393,16 @@ async function verifySourcePreferences(profile, env) {
         await isolate(context, helper.origin);
         const page = await context.newPage();
         await page.goto(helper.origin + '/preview/');
-        await verifyPreferences(page, {snapshot: fixture.snapshot,
+        if (format === 1) await verifyPreferences(page, {snapshot: fixture.snapshot,
           setNoChange: value => { fixture.target.f.portableState.noop = value; }});
-        await verifyRestore(page, fixture.snapshot, setup);
+        await verifyRestore(page, fixture.snapshot, setup, format);
       } finally { await browser.close(); }
     } finally { await helper.close(); }
   } finally { await fixture.close(); }
 
   const app = await electron.launch({
     args: [path.resolve('tests/fixtures/isolated-backup-preferences-electron.cjs'),
-      ...(process.platform === 'linux' ? ['--disable-gpu'] : [])], env,
+      ...(process.platform === 'linux' ? ['--disable-gpu'] : [])], env: {...env, MANAGER_TEST_BACKUP_FORMAT: String(format)},
   });
   try {
     const page = await app.firstWindow();
@@ -406,9 +415,9 @@ async function verifySourcePreferences(profile, env) {
       } catch { return true; }
     }, identity), true);
     await app.evaluate(() => globalThis.backupPreferencesFixture.load());
-    await verifyPreferences(page, {snapshot: () => app.evaluate(() => globalThis.backupPreferencesFixture.snapshot()),
+    if (format === 1) await verifyPreferences(page, {snapshot: () => app.evaluate(() => globalThis.backupPreferencesFixture.snapshot()),
       setNoChange: value => app.evaluate((_electron, value) => globalThis.backupPreferencesFixture.setNoChange(value), value)});
-    await verifyRestore(page, () => app.evaluate(() => globalThis.backupPreferencesFixture.snapshot()));
+    await verifyRestore(page, () => app.evaluate(() => globalThis.backupPreferencesFixture.snapshot()), undefined, format, format === 6);
   } finally { await app.close(); }
 }
 
@@ -551,7 +560,10 @@ const executablePath = packaged ? path.resolve('out/packages', 'ReMarkableBuddie
   process.platform === 'win32' ? 'ReMarkableBuddiesManager.exe' : 'ReMarkableBuddiesManager') : undefined;
 try {
   if (packaged) await verifyPackagedBrowser(executablePath, env);
-  else await verifySourcePreferences(profile, env);
+  else {
+    await verifySourcePreferences(profile, env);
+    await verifySourcePreferences(profile, env, 6);
+  }
   const app = await electron.launch({
     executablePath,
     args: [...(packaged ? [] : ['.']), ...(process.platform === 'linux' ? ['--disable-gpu'] : [])],

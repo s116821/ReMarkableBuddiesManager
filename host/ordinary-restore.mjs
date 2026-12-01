@@ -5,7 +5,10 @@ import {originalStageAttempt} from './isolated-stage-transport.mjs';
 import {restoreFamily} from './restore-family.mjs';
 import {validateResult} from './observation-protocol.mjs';
 import {parseRestoreRequest,parseRestoreResult,parseNotebookRestoreResult,restorePath} from './ordinary-restore-protocol.mjs';
-import {restoreHash,parseRestoreRaw,parseNotebookRestoreRaw,RestoreUnsupported} from './ordinary-restore-private.mjs';
+import {restoreHash,parseRaw,RestoreUnsupported} from './ordinary-restore-private.mjs';
+import {parseLocalModeReport} from './local-mode-choice-protocol.mjs';
+import {basicUuid} from './basic-settings-protocol.mjs';
+import {strictJsonLine} from './strict-json.mjs';
 const same=(a,b)=>a&&b&&a.connection_id===b.connection_id&&a.boot_id===b.boot_id;
 const keys=v=>v&&typeof v==='object'&&!Array.isArray(v)?Object.keys(v).sort().join():'';
 const handoffReply=(status,preview=null,cleanupPending=false)=>({status,preview,cleanupPending});
@@ -13,10 +16,16 @@ const releaseDestination=async (stage,withLease)=>{
  try{return await stage.release(withLease)!==true;}catch{return true;}
 };
 export class OrdinaryRestoreHost{
- #family;#parseRaw;#parseResult;#disposed=false;
+ #family;#parseResult;#disposed=false;
  #editor=null;#records=new Map();#active=null;#epoch=0;#issued=new WeakMap();
  #destinationCleanups=new Set();#cleanupPending=false;#destinationWarning=null;#disposal;
- constructor({family='legacy',observer,io=new MaintenanceIO(),beforeIO=()=>{},now=()=>performance.now(),uuid=randomUUID,reference=()=>randomBytes(32).toString('hex'),budgetMs=13000}={}){if(!Number.isSafeInteger(budgetMs)||budgetMs<1||budgetMs>13000)throw Error('Ordinary restore budget refused');this.#family=restoreFamily(family);this.#parseRaw=this.#family.version===2?parseNotebookRestoreRaw:parseRestoreRaw;this.#parseResult=this.#family.version===2?parseNotebookRestoreResult:parseRestoreResult;Object.assign(this,{observer,io,beforeIO,now,uuid,reference,budgetMs});}
+ constructor({family='legacy',observer,io=new MaintenanceIO(),beforeIO=()=>{},now=()=>performance.now(),uuid=randomUUID,reference=()=>randomBytes(32).toString('hex'),budgetMs=13000}={}) {
+  if (family !== 'legacy' && family !== 'notebook') throw Error('Restore family refused');
+  if (!Number.isSafeInteger(budgetMs) || budgetMs < 1 || budgetMs > 13000) throw Error('Ordinary restore budget refused');
+  this.#family = restoreFamily(family);
+  this.#parseResult = family === 'notebook' ? parseNotebookRestoreResult : parseRestoreResult;
+  Object.assign(this, {observer,io,beforeIO,now,uuid,reference,budgetMs});
+ }
  #wipe(s){if(!s)return;clearTimeout(s.timer);if(s.packet){s.packet.original.fill(0);s.packet.input.fill(0);s.packet=null;}s.source=null;s.operation=null;s.preview=null;}
  #retireDestination(s){
   if(!s.destination||s.destinationBusy)return s.destinationCleanup;
@@ -158,8 +167,14 @@ export class OrdinaryRestoreHost{
    return await Promise.race([handler(a),new Promise((_,reject)=>{timer=setTimeout(()=>{if(this.#active===a&&this.io.owns(token)&&a.epoch===this.#epoch){this.invalidate();this.observer.cancel();}reject(Error('Ordinary restore expired'));},Math.max(1,deadline-this.now()));})]);
   }finally{clearTimeout(timer);if(a){for(const b of a.buffers)b.fill(0);a.buffers.length=0;if(s.ledger.get(q.invocation)==='active')s.ledger.set(q.invocation,'completed');if(this.#active===a)this.#active=null;}this.io.release(token);a?.joined?.resolve();}
  }
- #envelope(a,selector,input){if(input.length>16384)throw Error('Ordinary restore input refused');const budget_ms=Math.min(12000,Math.floor(a.deadline-this.now()));if(budget_ms<1)throw Error('Ordinary restore expired');const operation=this.#family.selectors[selector];if(!operation)throw Error('Restore selector refused');const q={selector:operation,input_base64:input.toString('base64'),budget_ms,connection_id:a.s.sample.connection_id,boot_id:a.s.sample.boot_id};if(Buffer.byteLength(JSON.stringify(q))>24576)throw Error('Ordinary restore envelope refused');return q;}
- async #raw(a,selector,input){if(!this.#current(a))throw Error('Ordinary restore invalidated');const q=this.#envelope(a,selector,input);
+ #envelope(a,selector,input){if(input.length>16384)throw Error('Ordinary restore input refused');const budget_ms=Math.min(12000,Math.floor(a.deadline-this.now()));if(budget_ms<1)throw Error('Ordinary restore expired');const operation=a.s.family.selectors[selector];if(!operation)throw Error('Restore selector refused');const q={selector:operation,input_base64:input.toString('base64'),budget_ms,connection_id:a.s.sample.connection_id,boot_id:a.s.sample.boot_id};if(Buffer.byteLength(JSON.stringify(q))>24576)throw Error('Ordinary restore envelope refused');return q;}
+ async #raw(a,selector,input){
+  if(!this.#current(a))throw Error('Ordinary restore invalidated');
+  const modeRead = selector === 'inspect-mode';
+  const budget = Math.min(12000, Math.floor(a.deadline - this.now()));
+  if (budget < 1) throw Error('Restore read expired');
+  const q = modeRead ? {selector: 'inspect', input_base64: null, budget_ms: budget,
+    connection_id: a.s.sample.connection_id, boot_id: a.s.sample.boot_id} : this.#envelope(a,selector,input);
   const signal=a.sourceSignal?AbortSignal.any([a.controller.signal,a.sourceSignal]):a.controller?.signal;
   const cancel=()=>this.observer.cancel();
   signal?.addEventListener('abort',cancel,{once:true});
@@ -169,18 +184,31 @@ export class OrdinaryRestoreHost{
     if (a.s.destinationReader) throw Error('Original destination reader is unresolved');
     a.s.destinationReader = a.token;
    }
-   v = await this.observer.run('ordinary-restore', q);
+   v = await this.observer.run(modeRead ? 'local-mode-choice' : 'ordinary-restore', q);
   } finally {
    signal?.removeEventListener('abort', cancel);
    q.input_base64 = null;
   }
   if (!this.#current(a)) throw Error('Ordinary restore invalidated');
-  if(keys(v)!=='contract_version,observation,ordinary_restore_raw,status'||Buffer.byteLength(JSON.stringify(v))>24576)throw Error('Ordinary restore transport refused');validateResult({contract_version:v.contract_version,status:v.status,observation:v.observation});const r=v.ordinary_restore_raw;if(keys(r)!=='status,stdout_base64'||!['reported','unsupported','unavailable'].includes(r.status)||(r.status==='reported'?typeof r.stdout_base64!=='string':r.stdout_base64!==null))throw Error('Ordinary restore transport refused');if(v.status!=='observed'||!same(v.observation,a.s.sample))throw Error('Ordinary restore identity refused');if(r.status==='unsupported')throw new RestoreUnsupported();if(r.status!=='reported')throw Error('Ordinary restore unavailable');const raw=Buffer.from(r.stdout_base64,'base64');a.buffers.push(raw);if(raw.length>16384||raw.toString('base64')!==r.stdout_base64)throw Error('Ordinary restore report refused');return raw;
+  const frameKeys = modeRead ? 'contract_version,local_mode_raw,observation,status' : 'contract_version,observation,ordinary_restore_raw,status';
+  if (keys(v) !== frameKeys || Buffer.byteLength(JSON.stringify(v)) > 24576) throw Error('Ordinary restore transport refused');
+  validateResult({contract_version:v.contract_version, status:v.status, observation:v.observation});
+  if (v.status !== 'observed' || !same(v.observation, a.s.sample)) throw Error('Ordinary restore identity refused');
+  const report = modeRead ? v.local_mode_raw : v.ordinary_restore_raw;
+  if (keys(report) !== 'status,stdout_base64' || !['reported','unsupported','unavailable'].includes(report.status) ||
+      (report.status === 'reported' ? typeof report.stdout_base64 !== 'string' : report.stdout_base64 !== null))
+    throw Error('Ordinary restore transport refused');
+  if (report.status === 'unsupported') throw new RestoreUnsupported();
+  if (report.status !== 'reported') throw Error('Ordinary restore unavailable');
+  const raw = Buffer.from(report.stdout_base64, 'base64');
+  a.buffers.push(raw);
+  if (raw.length > 16384 || raw.toString('base64') !== report.stdout_base64) throw Error('Ordinary restore report refused');
+  return raw;
  }
  #settleDestinationReader(a) {
   if (a.s.destinationReader === a.token) a.s.destinationReader = null;
  }
- #packet(s){const p=s.packet;if(!p||this.now()>=s.deadline||restoreHash(p.original)!==p.originalSha||restoreHash(p.input)!==p.inputSha)throw Error('Original restore unavailable');const parsed=this.#parseRaw(p.original,'prepare',{operation:s.operation,source:s.source});if(JSON.stringify({source:s.source,intent:parsed.intent})!==p.input.toString('utf8')||JSON.stringify(parsed.preview)!==JSON.stringify(s.preview))throw Error('Original restore refused');return {...p,intent:parsed.intent};}
+ #packet(s){const p=s.packet;if(!p||this.now()>=s.deadline||restoreHash(p.original)!==p.originalSha||restoreHash(p.input)!==p.inputSha)throw Error('Original restore unavailable');const parsed=parseRaw(p.original,'prepare',{operation:s.operation,source:s.source},s.family);if(JSON.stringify({source:s.source,intent:parsed.intent})!==p.input.toString('utf8')||JSON.stringify(parsed.preview)!==JSON.stringify(s.preview))throw Error('Original restore refused');return {...p,intent:parsed.intent};}
  async request(value){if(this.#disposed)throw Error('Restore host disposed');const q=parseRestoreRequest(value);value=null;this.#expire();try{let v;if(q.action==='retained')v=this.#value('none');else if(q.action==='cancel')v=await this.#cancel(q);else if(q.action==='prepare')v=await this.#prepare(q);else v=await this.#use(q);this.#parseResult(v,q,validateResult);return this.assertCurrent(v);}finally{if(q.action==='prepare')q.source=null;}}
  #cancel(q){const s=this.#lookup(q.reference);if(!s||!same(s.sample,q))return this.#fallback(q);const entry=s.ledger.get(q.invocation),a=this.#active;
   if(entry==='active'&&a?.s===s&&a.invocation===q.invocation&&a.epoch===this.#epoch&&this.io.owns(a.token)){
@@ -192,16 +220,17 @@ export class OrdinaryRestoreHost{
   if(entry!==undefined||s.ledger.size>=32)return this.#fallback(q);s.ledger.set(q.invocation,'fenced');return this.#records.has(s.reference)?this.#value(s.state,s):this.#value('not-dispatched',s);
  }
  #prepareState(q,sample){
-  return {reference:null,sample:structuredClone(sample),source:q.source,operation:null,stageInvocation:q.invocation,
+  return {reference:null,family:this.#family,sample:structuredClone(sample),source:q.source,operation:null,stageInvocation:q.invocation,
    state:'preparing',possible:false,applyOutcome:null,packet:null,preview:null,deadline:0,ledger:new Map()};
  }
  async #readPrepare(a,expectedArchive){
-  const s=a.s,input=Buffer.from(JSON.stringify({restore_version:this.#family.version,operation:s.operation,source:s.source}));
+  const s=a.s,input=Buffer.from(JSON.stringify({restore_version:s.family.version,operation:s.operation,source:s.source}));
   a.buffers.push(input);
-  const raw=await this.#raw(a,'prepare',input),p=this.#parseRaw(raw,'prepare',{operation:s.operation,source:s.source});
+  const raw=await this.#raw(a,'prepare',input),p=parseRaw(raw,'prepare',{operation:s.operation,source:s.source},s.family);
   if(!this.#current(a))throw Error('Ordinary restore invalidated');
   this.#settleDestinationReader(a);
   if(p.intent){
+   if (expectedArchive?.token && (p.intent.actor !== expectedArchive.token.actor || p.intent.mode_sha256 !== expectedArchive.token.sha256)) throw Error('Restore destination changed');
    if(expectedArchive&&(p.intent.archive_sha256!==expectedArchive.sha256||
      p.preview.source.complete_media!==expectedArchive.completeMedia||p.preview.source.configuration_included)){
     throw Error('Original restore archive refused');
@@ -229,7 +258,7 @@ export class OrdinaryRestoreHost{
  async prepareHandoff(target,handoff,stageDestination,{invocation=randomUUID(),signal:attemptSignal,current,releaseAttempt}={}){
   const sample=this.observer.lastObservation;
   if(this.#disposed||!same(sample,target)||attemptSignal?.aborted||current&&!current())return handoffReply('invalidated');
-  if(this.#family.version!==1||typeof stageDestination!=='function')return handoffReply('unavailable');
+  if(typeof stageDestination!=='function')return handoffReply('unavailable');
   if(this.#records.size>=8)return handoffReply('capacity');
   const q={action:'prepare',connection_id:sample.connection_id,boot_id:sample.boot_id,invocation};
   const s=this.#prepareState(q,sample);
@@ -245,6 +274,18 @@ export class OrdinaryRestoreHost{
        a.shorten(this.now()+source.timeoutMs);
        const signal=AbortSignal.any([source.signal,a.controller.signal]);
        if(!this.#current(a))throw Error('Ordinary restore invalidated');
+       const format=source.inspection.format??1;
+       if(format!==(this.#family.version===2?6:1)||this.#family.version===2&&!source.inspection.completeMedia)throw Error('Restore archive family refused');
+       let destinationToken;
+       if (format === 6) {
+        if (!basicUuid(source.originActor)) throw Error('Notebook backup origin missing');
+        const raw = await this.#raw(a, 'inspect-mode', null);
+        const mode = parseLocalModeReport(strictJsonLine(raw), 'inspect');
+        if (mode.status !== 'ok' || mode.incomplete || !mode.token || !['local-only','unconfigured'].includes(mode.current?.kind))
+         throw Error('Restore destination is unavailable');
+        destinationToken = mode.token;
+        s.family = restoreFamily(source.originActor === mode.token.actor ? 'notebook' : 'replacement');
+       }
        try{s.destination=await stageDestination({...source,...this.#destinationBounds(a,signal)});}
        catch(error){
         cleanupPending ||= error?.cleanupPending===true;
@@ -260,7 +301,7 @@ export class OrdinaryRestoreHost{
        s.sourceInventory=source.files;
        s.markerSha256=source.inspection.markerSha256;
        if(!this.#current(a)||await this.#checkDestination(a,signal)!==true||!this.#current(a))throw Error('Restore destination refused');
-       report=await this.#readPrepare(a,{sha256:source.components.data.sha256,completeMedia:source.inspection.completeMedia});
+       report=await this.#readPrepare(a,{sha256:source.components.data.sha256,completeMedia:source.inspection.completeMedia,token:destinationToken});
        if(!s.packet||await this.#checkDestination(a,signal)!==true||!this.#current(a))throw Error('Restore preview unavailable');
       },a.controller.signal);
       cleanupPending ||= received.cleanupPending===true;
@@ -303,7 +344,7 @@ export class OrdinaryRestoreHost{
      this.#releaseHandoff(s);
      s.state='unknown';s.applyOutcome='unknown';this.#editor=null;this.#records.set(s.reference,s);this.#arm(s,this.now()+1800000);
     }
-    const selector=q.action==='confirm'?'apply':'status',raw=await this.#raw(a,selector,p.input),r=this.#parseRaw(raw,selector,{operation:s.operation,source:s.source,intent:p.intent,preview:s.preview});
+    const selector=q.action==='confirm'?'apply':'status',raw=await this.#raw(a,selector,p.input),r=parseRaw(raw,selector,{operation:s.operation,source:s.source,intent:p.intent,preview:s.preview},s.family);
     if(!this.#current(a))throw Error('Ordinary restore invalidated');
     if (selector === 'apply') this.#settleDestinationReader(a);
     if(r.report.status==='ok'&&r.inspection){if(q.action==='confirm')s.applyOutcome='restored';this.#drop(s);return this.#value(r.report.outcome,s,{report:r.report,inspection:r.inspection});}

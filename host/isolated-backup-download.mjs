@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import path from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
 import {strictJson} from './strict-json.mjs';
+import {basicUuid} from './basic-settings-protocol.mjs';
 
 const MiB = 1024 * 1024;
 const MAX_MARKER = 16384;
@@ -54,8 +55,24 @@ function inventory(bytes) {
         !/^(0|[1-9][0-9]*)$/.test(context.source)) lexicalRefusals.add(this);
     return value;
   });
-  require(exact(manifest, 'format', 'manifests', 'objects', 'complete_media', 'config_snapshot') &&
-    !lexicalRefusals.has(manifest) && manifest.format === 1 && manifest.config_snapshot === null &&
+  const fields = ['format', 'manifests', 'objects', 'complete_media'];
+  const configuration = Object.hasOwn(manifest ?? {}, 'config_snapshot');
+  const hasAuthors = Object.hasOwn(manifest ?? {}, 'retained_authors');
+  const ordinary = manifest?.format === 1 && exact(manifest, ...fields, 'config_snapshot');
+  const notebook = manifest?.format === 6 && exact(manifest, ...fields, 'origin_actor', 'origin_generation',
+    'notebook_feature', 'feedback_feature', 'selected_feature', 'target_feature',
+    ...(configuration ? ['config_snapshot'] : []), ...(hasAuthors ? ['retained_authors'] : []));
+  if (notebook) {
+    require(basicUuid(manifest.origin_actor));
+    if (hasAuthors) {
+      const authors = manifest.retained_authors;
+      require(authors && typeof authors === 'object' && !Array.isArray(authors) &&
+        uint(Object.keys(authors).length, MAX_ITEMS, 1) &&
+        Object.entries(authors).every(([id, actor]) => digest(id) && basicUuid(actor) && actor !== manifest.origin_actor));
+    }
+  }
+  require((ordinary || notebook) && !lexicalRefusals.has(manifest) &&
+    (!configuration || manifest.config_snapshot === null) &&
     typeof manifest.complete_media === 'boolean' &&
     Array.isArray(manifest.manifests) && uint(manifest.manifests.length, MAX_ITEMS, 1) &&
     Array.isArray(manifest.objects) && uint(manifest.objects.length, MAX_ITEMS));
@@ -64,7 +81,8 @@ function inventory(bytes) {
     require(objectRef(ref, MAX_OBJECT) && !lexicalRefusals.has(ref) && !seen.has(ref.sha256));
     seen.add(ref.sha256);
   }
-  return {objects: manifest.objects, manifests: manifest.manifests.length, completeMedia: manifest.complete_media};
+  return {format: manifest.format, originActor: notebook ? manifest.origin_actor : null, objects: manifest.objects, manifests: manifest.manifests.length,
+    completeMedia: manifest.complete_media};
 }
 
 function objectIdentity(value, root, ref) {
@@ -92,10 +110,11 @@ function inspectReport(bytes, selected, manifest) {
     uint(value.declared_settings, 3) &&
     exact(archive, 'format', 'manifests', 'objects', 'selected_scopes', 'selection_receipts',
       'complete_media', 'configuration_included') &&
-    archive.format === 1 && archive.manifests === manifest.manifests && archive.objects === manifest.objects.length &&
+    archive.format === manifest.format && archive.manifests === manifest.manifests && archive.objects === manifest.objects.length &&
     archive.selected_scopes === 0 && archive.selection_receipts === 0 && archive.configuration_included === false &&
     archive.complete_media === manifest.completeMedia, 'verification-failed');
   return {markerSha256: value.marker_sha256, manifests: archive.manifests, objects: archive.objects,
+    ...(archive.format === 6 ? {format: 6} : {}),
     completeMedia: archive.complete_media, declaredSettings: value.declared_settings};
 }
 
@@ -317,6 +336,7 @@ export class IsolatedBackupDownload {
       await this.#authority(job);
       this.#check(job);
       job.inspection = inspection;
+      job.originActor = manifest.originActor;
       return reply('verified', {...inspection});
     } catch (error) {
       // A stage factory may lose its child after directory creation but before
@@ -416,7 +436,7 @@ export class IsolatedBackupDownload {
           return reading;
         };
         try {
-          await consume({operation, reference, inspection: {...job.inspection}, files, components, readFile, ...this.#options(job, 0)});
+          await consume({operation, reference, inspection: {...job.inspection}, originActor: job.originActor, files, components, readFile, ...this.#options(job, 0)});
         } finally {
           reader.abort();
           if (reading) {
