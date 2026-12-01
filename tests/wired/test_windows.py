@@ -8,6 +8,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import uuid
 from unittest.mock import Mock, patch
 
 HOST = Path(__file__).resolve().parents[2] / 'host'
@@ -110,9 +111,25 @@ class WindowsFixtures(unittest.TestCase):
 @unittest.skipUnless(sys.platform == 'win32', 'actual Windows APIs')
 class WindowsNative(unittest.TestCase):
     def test_absent_configured_interface_reports_disconnected(self):
-        with self.assertRaises(o.Refusal) as failure:
-            w.inventory({'interface_guid': '00000000-0000-0000-0000-000000000000'})
-        self.assertEqual(failure.exception.status, 'disconnected')
+        with patch.object(w.subprocess, 'run', side_effect=AssertionError('started PowerShell for an absent interface')):
+            for interface_id in (uuid.UUID(int=0), uuid.uuid4()):
+                with self.subTest(interface_id=interface_id):
+                    with self.assertRaises(o.Refusal) as failure:
+                        w.inventory({'interface_guid': str(interface_id)})
+                    self.assertEqual(failure.exception.status, 'disconnected')
+
+    def test_registered_interface_still_requires_full_inventory(self):
+        windows = w.Windows()
+        route, source, destination = w.Route(), w.Address(), w.Address.ipv4('127.0.0.1')
+        self.assertEqual(windows.best(None, 0, None, ctypes.byref(destination), 0, ctypes.byref(route), ctypes.byref(source)), 0)
+        to_guid = w.api(windows.ip, 'ConvertInterfaceLuidToGuid', [ctypes.POINTER(w.U64), ctypes.POINTER(w.InterfaceGuid)])
+        guid = w.InterfaceGuid()
+        self.assertEqual(to_guid(ctypes.byref(w.U64(route.luid)), ctypes.byref(guid)), 0)
+        interface_id = str(uuid.UUID(bytes_le=bytes(guid)))
+        with patch.object(w.subprocess, 'run', side_effect=OSError('inventory unavailable')) as query:
+            with self.assertRaisesRegex(OSError, 'inventory unavailable'):
+                w.inventory({'interface_guid': interface_id})
+        self.assertEqual(query.call_args.kwargs['env']['MANAGER_INTERFACE_GUID'], interface_id)
 
     def test_actual_interface_option_roundtrip_without_tablet_connection(self):
         # The real OS loopback index, not a hardcoded fixture index.
