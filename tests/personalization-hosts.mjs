@@ -9,6 +9,7 @@ import { tablet } from './fixtures/owned-report.mjs';
 const folder = await mkdtemp(path.join(os.tmpdir(), 'manager-personalization-ui-'));
 await mkdir('test-results', { recursive: true });
 const initial = { schema_version: 1, enabled: false, text: 'Synthetic preference\r\nSecond line 🦊\n ' };
+const activation = { inspect: 'unverified', set: 'next-request', disable: 'unverified', clear: 'restart-required' };
 let saved = { ...initial }, failure = null;
 const inspect = () => ({ contract_version: 1, status: 'observed', observation: tablet });
 const respond = q => {
@@ -20,7 +21,7 @@ const respond = q => {
   }
   return { ...inspect(), personalization: { status: 'reported', outcome: q.operation === 'inspect' ? 'read-only' : failure ? 'unknown' : 'verified', report: {
     report_version: 1, operation: q.operation, status: failure ?? 'ok', disk_reload_verified: !failure,
-    runtime_activation: failure || q.operation === 'inspect' ? 'unverified' : 'restart-required',
+    runtime_activation: failure ? 'unverified' : activation[q.operation],
     config_sha256: failure ? null : 'c'.repeat(64), personalization: failure ? null : { ...saved } } } };
 };
 async function isolate(context, origin) {
@@ -38,13 +39,13 @@ async function verify(page, setFailure, capture, readSaved) {
   const status = page.getByTestId('personalization-status'); await status.filter({ hasText: 'activation unverified' }).waitFor();
   const field = page.getByLabel('Response preference', { exact: true }); assert.equal(await field.inputValue(), initial.text.replace(/\r\n/g, '\n'));
   await page.getByLabel('Enable this preference').check();
-  await page.getByRole('button', { name: 'Save preference', exact: true }).click(); await status.filter({ hasText: 'restart required' }).waitFor();
+  await page.getByRole('button', { name: 'Save preference', exact: true }).click(); await expect(status).toHaveText('Saved on tablet. Applies to the next request.');
   assert.equal((await readSaved()).text, initial.text);
   await field.evaluate(el => { el.selectionStart = el.selectionEnd = el.value.length; const data = new DataTransfer(); data.setData('text/plain', '\r\n Pasted 🦊\r\n '); el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); });
-  await page.getByRole('button', { name: 'Save preference', exact: true }).click(); await status.filter({ hasText: 'restart required' }).waitFor();
+  await page.getByRole('button', { name: 'Save preference', exact: true }).click(); await expect(status).toHaveText('Saved on tablet. Applies to the next request.');
   assert.match(await field.inputValue(), /Pasted 🦊/);
   await expect.poll(async () => (await readSaved()).text).toBe(initial.text + '\r\n Pasted 🦊\r\n ');
-  await page.getByRole('button', { name: 'Disable saved preference', exact: true }).click(); await status.filter({ hasText: 'restart required' }).waitFor();
+  await page.getByRole('button', { name: 'Disable saved preference', exact: true }).click(); await expect(status).toHaveText('Saved on disk');
   await expect(page.getByLabel('Enable this preference')).not.toBeChecked(); assert.match(await field.inputValue(), /Pasted/);
   for (const width of [390,1280]) { await page.setViewportSize({ width, height: 1000 }); assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true); }
   await page.locator('#personalization-title').scrollIntoViewIfNeeded(); await capture();
@@ -52,7 +53,7 @@ async function verify(page, setFailure, capture, readSaved) {
   await setFailure(null); await read.click(); await status.filter({ hasText: 'activation unverified' }).waitFor();
   await setFailure('busy'); await page.getByRole('button', { name: 'Save preference', exact: true }).click(); await status.filter({ hasText: 'busy' }).waitFor();
   await setFailure(null); await read.click(); await status.filter({ hasText: 'activation unverified' }).waitFor();
-  await page.getByRole('button', { name: 'Clear saved preference', exact: true }).click(); await status.filter({ hasText: 'restart required' }).waitFor(); await expect(field).toHaveValue('');
+  await page.getByRole('button', { name: 'Clear saved preference', exact: true }).click(); await expect(status).toHaveText('Saved on disk — restart required'); await expect(field).toHaveValue('');
   await disconnectFor(page,'personalization'); assert.equal(await field.count(),0); assert.equal(await read.isDisabled(),true);
   assert.equal(await page.evaluate(() => typeof window.require),'undefined'); assert.equal(await page.evaluate(() => typeof window.process),'undefined');
 }
@@ -76,9 +77,9 @@ try {
     ipcMain.removeHandler('manager:personalization');ipcMain.handle('manager:personalization',(_event,q)=>{
       const failure=globalThis.preferenceFailure;
       if(!failure){if(q.operation==='set')globalThis.preference={schema_version:1,enabled:q.enabled,text:q.text};if(q.operation==='disable')globalThis.preference.enabled=false;if(q.operation==='clear')globalThis.preference={schema_version:1,enabled:false,text:''};}
-      return {contract_version:1,status:'observed',observation:fixture.tablet,personalization:{status:'reported',outcome:q.operation==='inspect'?'read-only':failure?'unknown':'verified',report:{report_version:1,operation:q.operation,status:failure??'ok',disk_reload_verified:!failure,runtime_activation:failure||q.operation==='inspect'?'unverified':'restart-required',config_sha256:failure?null:'c'.repeat(64),personalization:failure?null:{...globalThis.preference}}}};
+      return {contract_version:1,status:'observed',observation:fixture.tablet,personalization:{status:'reported',outcome:q.operation==='inspect'?'read-only':failure?'unknown':'verified',report:{report_version:1,operation:q.operation,status:failure??'ok',disk_reload_verified:!failure,runtime_activation:failure?'unverified':fixture.activation[q.operation],config_sha256:failure?null:'c'.repeat(64),personalization:failure?null:{...globalThis.preference}}}};
     });
-  },{tablet,initial});
+  },{tablet,initial,activation});
   await verify(page,v=>app.evaluate((_electron,v)=>{globalThis.preferenceFailure=v;},v),async()=>{
     const png=await app.evaluate(async({BrowserWindow})=>{const image=await BrowserWindow.getAllWindows()[0].webContents.capturePage(undefined,{stayHidden:true,stayAwake:true});if(image.isEmpty())throw Error('Empty native image');return image.toPNG().toString('base64');});
     await writeFile(`test-results/personalization-desktop${packaged?'-packaged':''}.png`,Buffer.from(png,'base64'));

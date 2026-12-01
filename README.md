@@ -1,10 +1,11 @@
 # ReMarkableBuddies Manager
 
 One Angular UI for the browser and Electron desktop. This **foundation preview**
-offers explicitly configured Linux USB/SSH read-only tablet observation and
+offers explicitly configured Linux and Windows USB/SSH read-only tablet observation and
 official stable release discovery with a saved source preference. Installation, qualified update offers,
 configuration and data management remain REM-41/REM-42 work.
-See [wired observation setup and limits](docs/wired-observation.md).
+See [wired observation setup and limits](docs/wired-observation.md) and
+[Windows USB setup](docs/wired-observation.md#windows-usb-setup).
 See [release-source preview](docs/release-source.md) and [shared Tailwind conventions](docs/styling.md).
 Google Drive [host sign-in setup and limits](docs/drive-auth.md) are independent of the tablet connection.
 Developers can separately run [offline Vellum apk qualification](docs/vellum-verification.md).
