@@ -15,6 +15,11 @@ import uuid
 from wired_observer import Refusal, PEER, LIMIT
 
 U32, U16, U8, U64 = C.c_uint32, C.c_uint16, C.c_uint8, C.c_uint64
+ERROR_INVALID_PARAMETER = 87
+
+
+class InterfaceGuid(C.Structure):
+    _fields_ = [('data1', U32), ('data2', U16), ('data3', U16), ('data4', U8 * 8)]
 
 
 class Address(C.Union):
@@ -148,7 +153,8 @@ INVENTORY = r'''
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false)
 $a=@(Get-CimInstance -Namespace root/StandardCimv2 -ClassName MSFT_NetAdapter | Where-Object { $_.InterfaceGuid.ToString().Trim('{}') -eq $env:MANAGER_INTERFACE_GUID })
-if ($a.Count -ne 1) { throw 'adapter' }
+if ($a.Count -eq 0) { return 'null' }
+if ($a.Count -gt 1) { throw 'ambiguous adapter' }
 $a | Select-Object InterfaceGuid,InterfaceIndex,NetLuid,PnPDeviceID,Virtual,HardwareInterface,InterfaceOperationalStatus,MediaConnectState,PermanentAddress | ConvertTo-Json -Compress
 '''
 
@@ -157,13 +163,22 @@ def inventory(config):
     root = os.environ.get('SystemRoot')
     if not root or not Path(root).is_absolute():
         raise Refusal('unsupported-host')
+    guid = InterfaceGuid.from_buffer_copy(uuid.UUID(config['interface_guid']).bytes_le)
+    luid = U64()
+    to_luid = api(C.windll.iphlpapi, 'ConvertInterfaceGuidToLuid', [C.POINTER(InterfaceGuid), C.POINTER(U64)])
+    # With valid pointers this result means the configured GUID is unknown to the local IP stack.
+    if to_luid(C.byref(guid), C.byref(luid)) == ERROR_INVALID_PARAMETER:
+        raise Refusal('disconnected')
     command = Path(root) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
     done = subprocess.run([str(command), '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', INVENTORY],
         env={**os.environ, 'MANAGER_INTERFACE_GUID': config['interface_guid']}, capture_output=True,
         timeout=3, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
     if len(done.stdout) > LIMIT:
         raise Refusal('disconnected')
-    return json.loads(done.stdout.decode('utf-8-sig'))
+    adapter = json.loads(done.stdout.decode('utf-8-sig'))
+    if adapter is None:
+        raise Refusal('disconnected')
+    return adapter
 
 
 class Windows:
