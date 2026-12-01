@@ -15,6 +15,11 @@ import uuid
 from wired_observer import Refusal, PEER, LIMIT
 
 U32, U16, U8, U64 = C.c_uint32, C.c_uint16, C.c_uint8, C.c_uint64
+ERROR_INVALID_PARAMETER = 87
+
+
+class InterfaceGuid(C.Structure):
+    _fields_ = [('data1', U32), ('data2', U16), ('data3', U16), ('data4', U8 * 8)]
 
 
 class Address(C.Union):
@@ -158,6 +163,12 @@ def inventory(config):
     root = os.environ.get('SystemRoot')
     if not root or not Path(root).is_absolute():
         raise Refusal('unsupported-host')
+    guid = InterfaceGuid.from_buffer_copy(uuid.UUID(config['interface_guid']).bytes_le)
+    luid = U64()
+    to_luid = api(C.windll.iphlpapi, 'ConvertInterfaceGuidToLuid', [C.POINTER(InterfaceGuid), C.POINTER(U64)])
+    # With valid pointers this result means the configured GUID is unknown to the local IP stack.
+    if to_luid(C.byref(guid), C.byref(luid)) == ERROR_INVALID_PARAMETER:
+        raise Refusal('disconnected')
     command = Path(root) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
     done = subprocess.run([str(command), '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', INVENTORY],
         env={**os.environ, 'MANAGER_INTERFACE_GUID': config['interface_guid']}, capture_output=True,
