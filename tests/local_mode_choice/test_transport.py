@@ -80,6 +80,20 @@ class Transport(unittest.TestCase):
         transport.open_session.return_value = channel
         return transport, channel
 
+    def test_isolated_choice_keeps_fixed_command_and_exact_conditional_input(self):
+        body = dict(ORIGINAL, choice={'kind': 'isolated-backup', 'binding_sha256': DRIVE_BINDING})
+        packet = choose(body)
+        v = q.request(json.dumps(packet).encode())
+        transport, channel = self.channel(json.dumps(dict(REPORT, operation='choose')).encode() + b'\n')
+        with patch.object(q.shared, 'inspect', return_value={'boot_id': BOOT}):
+            q.execute(transport, v)
+        channel.exec_command.assert_called_once_with(q.PREFIX + 'choose --sync-mode-input -')
+        channel.sendall.assert_called_once_with(base64.b64decode(packet['input_base64']))
+        for invalid in ({'kind': 'isolated-backup'}, {'kind': 'isolated-backup', 'binding_sha256': 'wrong'},
+                        {**body['choice'], 'credential': 'unexpected'}, {'kind': 'shared-group'}):
+            with self.assertRaises(ValueError):
+                q.request(json.dumps(choose(dict(body, choice=invalid))).encode())
+
     def test_drive_opens_only_the_existing_fixed_selector_and_preserves_exact_bytes(self):
         raw_credential = json.dumps(drive_credential()).encode()
         raw_credential = raw_credential.ljust(48 * 1024, b' ')

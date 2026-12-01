@@ -606,6 +606,9 @@
               <button class="ui-button ui-button-primary mt-3" type="button" (click)="app.confirmTabletDrive()" [disabled]="!app.canSetupTabletDrive()">{{ setup.intent === 'remove' ? 'Remove tablet connection' : 'Save tablet connection' }}</button>
             </div>
           }
+          @if (setup.state === 'verified' && setup.intent === 'connect') {
+            <button class="ui-button ui-button-secondary mt-3" type="button" (click)="app.navigate('backup', 'setup')">Continue to backup setup</button>
+          }
         }
         @if (app.tabletDrive().uncertain) { <button class="ui-button ui-button-secondary mt-3" type="button" (click)="app.refreshTabletDrive()" [disabled]="app.tabletDrive().busy">Refresh pending changes</button> }
         @for (record of app.tabletDrive().retained; track record.reference) { <button class="ui-button ui-button-secondary mt-3" type="button" (click)="app.checkTabletDrive(record)" [disabled]="!app.canSetupTabletDrive() || !record.status_available">Check original tablet change</button> }
@@ -964,6 +967,30 @@
 </section>
 }
 @if (app.isView('backup','setup')) {
+  @if (app.host.localModeChoice) {
+    @let choice = app.localModeChoice();
+    <section class="ui-panel my-6" aria-labelledby="backup-enable-title">
+      <h2 id="backup-enable-title">Enable device backup</h2>
+      <p>Keep the Buddy history already on this tablet. Review its saved mode and Google Drive connection to get started.</p>
+      <div class="flex flex-wrap gap-2 my-3">
+        <button class="ui-button ui-button-secondary" type="button" (click)="app.beginLocalMode(true)" [disabled]="!app.canBeginLocalMode()">Review backup setup</button>
+        @if (choice.backupSetup && (choice.busy || choice.view?.state === 'ready')) {
+          <button class="ui-button ui-button-secondary" type="button" (click)="app.stopLocalMode()">{{ choice.busy ? 'Stop waiting for backup setup' : 'Cancel backup setup review' }}</button>
+        }
+      </div>
+      <p role="status" data-testid="backup-enable-status">{{ choice.backupSetup ? choice.status : 'Review the connected tablet before enabling backup.' }}</p>
+      @if (choice.backupSetup && choice.view?.state === 'ready') {
+        <button class="ui-button ui-button-primary mt-3" type="button" (click)="app.chooseLocalMode(true)" [disabled]="!app.canChooseLocalMode(true)">{{ choice.view.current?.kind === 'unconfigured' ? 'Save Local-only' : 'Enable isolated backup' }}</button>
+      }
+      @if (choice.backupSetup && (choice.view?.state === 'grant-required' || (choice.view?.receipt?.kind === 'local-only' && !choice.view?.receipt?.historical))) {
+        <button class="ui-button ui-button-secondary mt-3" type="button" (click)="app.navigate('backup', 'account')">Open Google account</button>
+      }
+      @if (app.localModeHasUnconfirmed()) {
+        <p class="ui-warning mt-3">An earlier change could not be confirmed for this tablet. Review recent changes in Data mode.</p>
+        <button class="ui-button ui-button-secondary mt-3" type="button" (click)="app.navigate('backup', 'mode')">Open Data mode</button>
+      }
+    </section>
+  }
 <section aria-labelledby="isolated-root-title" class="ui-panel my-6">
       <h2 id="isolated-root-title">Prepare backup storage</h2>
 @if (!app.host.isolatedRoot) { <p>This Manager host cannot prepare cloud backup storage.</p> }
