@@ -19,6 +19,7 @@ spec.loader.exec_module(o)
 FILES = {'/sys/devices/soc0/machine': b'reMarkable 1.0\n', '/etc/os-release': b'IMG_VERSION="3.28.0.172"\n',
          '/usr/share/remarkable/update.conf': b'RELEASE_VERSION=3.28.0.172\n',
          '/proc/sys/kernel/random/boot_id': b'11111111-1111-1111-1111-111111111111\n'}
+PACKAGE_RECORD = b'P:remarkable-buddies\nV:0.79.0_pre9-r0\nD:remarkable-os=3.27.0.172-r0 rm2\n\n'
 
 
 class Peer(paramiko.ServerInterface):
@@ -168,8 +169,9 @@ class ObserverTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == 'posix' and hasattr(socket, 'AF_NETLINK'), 'Linux observer')
     def test_actual_ssh_peer_trust_precedes_auth_and_only_fixed_read_operations(self):
-        for trusted in (False, True):
-            with self.subTest(trusted=trusted), tempfile.TemporaryDirectory() as root:
+        for trusted, package in ((False, False), (True, False), (True, True)):
+            files = {o.VELLUM_DATABASE: PACKAGE_RECORD} if package else {}
+            with self.subTest(trusted=trusted, package=package), patch.dict(FILES, files), tempfile.TemporaryDirectory() as root:
                 key = paramiko.RSAKey.generate(2048)
                 keypath = Path(root) / 'identity'
                 key.write_private_key_file(str(keypath))
@@ -190,7 +192,9 @@ class ObserverTests(unittest.TestCase):
                         self.assertEqual(result['model'], 'reMarkable 1.0')
                         self.assertEqual(result['firmware'], '3.28.0.172')
                         self.assertEqual(result['service']['LoadState'], 'not-found')
-                        self.assertIsNone(result['installed_version'])
+                        self.assertEqual(result['installed_version'], '0.79.0_pre9-r0' if package else None)
+                        self.assertEqual(result['installed_firmware'], '3.27.0.172' if package else None)
+                        self.assertEqual(result['provenance'], 'unknown')
                         self.assertEqual(peer.commands, [o.COMMAND])
                         self.assertTrue(peer.opens)
                         self.assertTrue(all(p in FILES and f == os.O_RDONLY for p, f in peer.opens))
@@ -205,6 +209,27 @@ class ObserverTests(unittest.TestCase):
                     transport.close()
                     server.close()
                     client.close()
+
+    def test_package_metadata_never_guesses_from_an_ambiguous_or_unsupported_record(self):
+        fixtures = [
+            (PACKAGE_RECORD + PACKAGE_RECORD, (None, None)),
+            (PACKAGE_RECORD.replace(b'V:0.79.0_pre9-r0', b'V:0.79.0_pre9-r0\nV:0.80.0-r0'), (None, None)),
+            (PACKAGE_RECORD.replace(b'remarkable-os=', b'remarkable-os>='), ('0.79.0_pre9-r0', None)),
+            (PACKAGE_RECORD.replace(b' rm2', b' remarkable-os<4.0.0.0-r0 rm2'), ('0.79.0_pre9-r0', None)),
+            (b'P:other\nV:0.79.0_pre9-r0\n', (None, None)),
+        ]
+        for database, result in fixtures:
+            with self.subTest(database=database):
+                sftp = Mock()
+                sftp.normalize.return_value = o.VELLUM_DATABASE
+                regular = Mock(st_mode=stat.S_IFREG, st_size=len(database), st_mtime=1)
+                sftp.lstat.side_effect = [FileNotFoundError, regular, regular]
+                sftp.open.return_value = io.BytesIO(database)
+                self.assertEqual(o.installed_buddy(sftp), result)
+        sftp = Mock()
+        sftp.lstat.return_value = Mock(st_mode=stat.S_IFDIR)
+        self.assertEqual(o.installed_buddy(sftp), (None, None))
+        sftp.open.assert_not_called()
 
     @unittest.skipUnless(os.name == 'posix' and hasattr(socket, 'AF_NETLINK'), 'Linux observer')
     def test_owned_inspection_actual_fixed_ssh_command_and_old_cli_refusal(self):

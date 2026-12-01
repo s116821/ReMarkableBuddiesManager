@@ -45,7 +45,28 @@
     @if (release().preference === 'community') { <p class="ui-warning">Your saved Community preference is retained, but that source is unavailable. Choose Official stable to change it.</p> }
     @if (release().persistenceError) { <p role="alert" class="ui-error">Source preference storage is unavailable. Changes may not survive a restart.</p> }
     <dl class="my-5 grid gap-4 sm:grid-cols-2">
-      <div><dt class="ui-eyebrow">Installed Buddy</dt><dd class="mt-1" data-testid="installed-version">{{ connection().observation ? 'Unknown — installed provenance not verified' : 'Unknown — tablet not connected' }}</dd></div>
+      <div>
+        <dt class="ui-eyebrow">Installed Buddy</dt>
+        <dd class="mt-1" data-testid="installed-version">
+          @if (connection().observation; as tablet) {
+            @if (tablet.installed_version) {
+              {{ tablet.installed_version }} — recorded by Vellum
+              <p class="text-sm text-muted">Signature and executable ownership unverified.</p>
+              @if (tablet.installed_firmware; as required) {
+                @if (tablet.firmware && !tablet.firmware_conflict && tablet.firmware !== required) {
+                  <p class="ui-warning" role="alert">Firmware mismatch. The package requires {{ required }}. The tablet reports {{ tablet.firmware }}.</p>
+                } @else {
+                  <p class="text-sm text-muted">Package firmware requirement {{ required }}.</p>
+                }
+              }
+            } @else {
+              <ng-container>Unknown — installed provenance not verified</ng-container>
+            }
+          } @else {
+            <ng-container>Unknown — tablet not connected</ng-container>
+          }
+        </dd>
+      </div>
       <div><dt class="ui-eyebrow">Official stable candidate</dt><dd class="mt-1" data-testid="official-version">{{ release().candidate?.tag ?? (release().status === 'missing' ? 'No published stable release' : 'Not checked') }}</dd></div>
 
     </dl>
