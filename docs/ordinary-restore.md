@@ -16,9 +16,9 @@ That legacy section supports ordinary format1 archives and an existing ordinary 
 
 ## Notebook archives
 
-The separate **Restore a notebook archive on this tablet** section supports ordinary format 4 and compatible format 6 archives from the same actor as an existing ready local notebook store. Use **Preview notebook restore**, review the result, then **Confirm notebook restore**. Both the source archive and resulting data must have complete media. Shared, selected, cross-actor and empty-device restore are not supported.
+To restore a file by its tablet path, open **Restore a notebook archive on this tablet**. It accepts ordinary format 4 and compatible format 6 archives created by that tablet’s existing local Buddy store. Choose **Preview notebook restore**, review the result, then **Confirm notebook restore**. The source archive and resulting data must have complete media.
 
-When a qualified host verifies a format 6 revision in Cloud backups, **Preview backup data restore** uses the same notebook restore controls. The selected data archive and wired staging must pass verification before the preview is available. Applying portable preferences remains a separate confirmation.
+For a cloud backup, select a verified format 6 revision in **Cloud backups** and choose **Preview backup data restore**. On the original tablet the restore adds archived conversations to its current history. On a replacement tablet Buddy storage must already be initialized and empty, and the backup must contain data only. The preview identifies the replacement before you confirm. Imported turns keep their original authors and new turns belong to the replacement tablet. Applying portable preferences has its own confirmation.
 
 The notebook flow has the same private-input clearing, deliberate confirmation, original-attempt checking and honest uncertainty behavior described above. It keeps its own bounded in-memory attempts. Each reference belongs to one restore family. Both share the same maintenance lock with every other operation. Disconnect and observation changes invalidate previews, and closing the host disposes of private originals. Download and verification belong to Cloud backups. Restore only changes Buddy-owned data on disk.
 

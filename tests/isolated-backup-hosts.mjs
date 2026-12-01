@@ -357,7 +357,10 @@ async function verifyRestore(page, snapshot, setup, format = 1, replacement = fa
   await preview.click();
   const confirm = button(notebook ? 'Confirm notebook restore' : 'Confirm restore');
   await expect(confirm).toBeEnabled();
-  if (replacement) await expect(page.getByTestId(prefix + '-status')).toContainText('connected replacement tablet');
+  if (replacement) {
+    await expect(page.getByTestId(prefix + '-status')).toContainText('connected replacement tablet');
+    await expect(page.locator('section[aria-labelledby="notebook-restore-title"]')).toContainText('The replacement must have empty, initialized Buddy storage.');
+  }
   await expect(page.getByTestId(prefix + '-preview')).toContainText(notebook ? 'Archive media: complete' : 'some media is not included');
   await expect(page.getByTestId(prefix + '-preview')).toContainText('Saved settings included: no');
   await expect(page.locator('#' + prefix + '-source')).toHaveValue('');
