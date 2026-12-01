@@ -20,6 +20,7 @@ test('notebook private admission keeps explicit versions, selectors and actual v
   const v=structuredClone(r);mutate(v);assert.throws(()=>parseNotebookRestoreRaw(raw(v),'prepare',context));
  }
  assert.throws(()=>new OrdinaryRestoreHost({family:'auto'}));
+ assert.throws(()=>new OrdinaryRestoreHost({family:'replacement'}));
 });
 
 test('notebook completeness is mandatory at every positive boundary; legacy incomplete target stays valid',()=>{

@@ -22,7 +22,7 @@ export function parseRestoreRequest(v){
 export function restoreResponseContext(v){const {action,connection_id,boot_id,invocation,reference}=v;return {action,...connection_id?{connection_id,boot_id,invocation}:{},...reference?{reference}:{}};}
 const outcomes={prepare:['prepared'],apply:['restored'],status:['desired-generation-observed','unresolved']};
 const refusal=['invalid-input','unavailable','unsupported','busy','conflict','failed'];
-function familyPublicReport(r,selector,family){
+export function familyPublicReport(r,selector,family){
  if(!Object.hasOwn(family.selectors,selector)||!exact(r,'operation status outcome disk_readback_verified runtime_activation')||r.operation!==family.selectors[selector]||r.runtime_activation!=='unverified'||typeof r.disk_readback_verified!=='boolean')refuse();
  if(r.status==='ok'){if(!outcomes[selector]?.includes(r.outcome)||r.disk_readback_verified!==(selector==='apply'))refuse();}
  else if(!refusal.includes(r.status)||r.disk_readback_verified||!(r.outcome==='not-dispatched'||selector==='apply'&&r.status==='failed'&&['not-activated','unknown'].includes(r.outcome)))refuse();return {...r};
@@ -41,8 +41,8 @@ function familyResult(v,request,validate,family){
  const r=c.report;
  if(r===null){if(v.status!=='unconfigured'||v.observation!==null)refuse();}
  else{familyPublicReport(r,{prepare:'prepare',confirm:'apply',status:'status'}[q.action],family);if(v.status!=='observed'||!same(q,v.observation))refuse();}
- if(c.preview!==null){if(c.state!=='ready')refuse();restorePreview(c.preview);if(family.version===2&&(!c.preview.source.complete_media||!c.preview.target.complete_media))refuse();}
- if(c.inspection!==null){if(!['restored','desired-generation-observed'].includes(c.state))refuse();restoreSummary(c.inspection);if(family.version===2&&!c.inspection.complete_media)refuse();}
+ if(c.preview!==null){if(c.state!=='ready')refuse();restorePreview(c.preview);if(family.version!==1&&(!c.preview.source.complete_media||!c.preview.target.complete_media))refuse();}
+ if(c.inspection!==null){if(!['restored','desired-generation-observed'].includes(c.state))refuse();restoreSummary(c.inspection);if(family.version!==1&&!c.inspection.complete_media)refuse();}
  const is=(status,outcome)=>r?.status===status&&r?.outcome===outcome;
  switch(c.state){
  case 'ready':if(!is('ok','prepared')||c.preview===null||c.inspection!==null)refuse();break;
@@ -60,5 +60,11 @@ function familyResult(v,request,validate,family){
 export const restorePublicReport=(r,selector)=>familyPublicReport(r,selector,restoreFamily());
 export const notebookRestorePublicReport=(r,selector)=>familyPublicReport(r,selector,restoreFamily('notebook'));
 export const parseRestoreResult=(v,q,validate)=>familyResult(v,q,validate,restoreFamily());
-export const parseNotebookRestoreResult=(v,q,validate)=>familyResult(v,q,validate,restoreFamily('notebook'));
+export function parseNotebookRestoreResult(value, request, validate) {
+ // Only the public view is decoded here. The host pins the command family before preparing.
+ const operation = value?.ordinary_restore?.report?.operation;
+ const replacement = restoreFamily('replacement');
+ const family = Object.values(replacement.selectors).includes(operation) ? replacement : restoreFamily('notebook');
+ return familyResult(value, request, validate, family);
+}
 export function parseRestoreJson(raw){try{if(raw.byteLength>8192||new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(raw).charCodeAt(0)===0xfeff)refuse();return strictJson(raw);}catch{return refuse();}}

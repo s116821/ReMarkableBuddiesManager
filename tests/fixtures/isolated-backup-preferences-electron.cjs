@@ -13,7 +13,7 @@ app.whenReady().then(async () => {
     await import('../../host/isolated-backup-preferences.mjs');
   const {MemoryForgetHost} = await import('../../host/memory-forget.mjs');
   const format = process.env.MANAGER_TEST_BACKUP_FORMAT === '6' ? 6 : 1;
-  const fixture = await backupPreferencesFixture(app.getPath('userData'), {format});
+  const fixture = await backupPreferencesFixture(app.getPath('userData'), {format, replacement: format === 6});
   const {composition, observer, target, restore, notebookRestore, restoreDestination} = fixture;
   const {driveAuth, isolatedBackup} = composition;
   const {portable, io} = target.f;

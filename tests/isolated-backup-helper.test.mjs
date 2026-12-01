@@ -432,11 +432,15 @@ test('loopback data preview binds the closed frame and existing target before st
   {timeout: 10000}, t => checkLoopbackDataPreview(t, 1));
 test('loopback notebook preview refuses a legacy handoff and uses the notebook selector',
   {timeout: 10000}, t => checkLoopbackDataPreview(t, 6));
+test('loopback replacement preview selects the separate restore for another tablet',
+  {timeout: 10000}, t => checkLoopbackDataPreview(t, 6, {replacement: true}));
+test('loopback drops a replacement preview if the destination changes during preparation',
+  {timeout: 10000}, t => checkLoopbackDataPreview(t, 6, {replacement: true, changedMode: true}));
 
-async function checkLoopbackDataPreview(t, format) {
+async function checkLoopbackDataPreview(t, format, {replacement = false, changedMode = false} = {}) {
   const parent = await realpath(os.tmpdir());
   const directory = await mkdtemp(path.join(parent, 'manager-backup-data-preview-'));
-  const f = await backupPreferencesFixture(directory, {format});
+  const f = await backupPreferencesFixture(directory, {format, replacement, changedMode});
   let helper;
   t.after(async () => {
     try { await helper?.close(); }
@@ -466,10 +470,19 @@ async function checkLoopbackDataPreview(t, format) {
   const response = await send(q);
   assert.equal(response.status, 200);
   const ready = parseBackupRestoreResult(await response.json(), q);
+  const selector = replacement ? 'prepare-replacement' : notebook ? 'prepare-notebook' : 'prepare';
+  assert.deepEqual(f.snapshot().restoreSelectors, [selector]);
+  assert.equal(f.snapshot().modeReads, notebook ? 1 : 0);
+  if (changedMode) {
+    assert.equal(ready.status, 'unavailable');
+    assert.equal(ready.preview, null);
+    assert.equal(f.snapshot().staged.at(-1), 'release');
+    return;
+  }
   assert.equal(ready.status, 'ready');
+  assert.equal(ready.preview.ordinary_restore.report.operation, selector);
   assert.equal(ready.preview.ordinary_restore.preview.source.complete_media, notebook);
   assert.doesNotMatch(JSON.stringify(ready), /private-backup-restore|source_path_sha256/);
-  assert.deepEqual(f.snapshot().restoreSelectors, [notebook ? 'prepare-notebook' : 'prepare']);
   const cancelled = await send(cancel(operation));
   assert.equal(cancelled.status, 200);
   assert.equal((await cancelled.json()).cleanupPending, false);

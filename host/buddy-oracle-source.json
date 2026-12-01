@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "repository": "s116821/ReMarkableBuddies",
-  "sourceSha": "70d9c8ebb5ab95cb9331e49c92536c36db1b7714",
-  "sourceTree": "2cfeb098215af7c564c8a75cff0de30577bf5664",
+  "sourceSha": "0e5d056b22d1a709d53a7a73ccc69416b0db98fc",
+  "sourceTree": "5c1b17ce1e377c47ac89e9dd24e371eca572f315",
   "cargoLockSha256": "0273e89b48de8ce4ae52f6fa095352bef81768debad0654a4916f65f1cbd5e63",
   "sdkRevision": "a0c6480be6785480c2e0da76a3c06697a18efae4"
 }

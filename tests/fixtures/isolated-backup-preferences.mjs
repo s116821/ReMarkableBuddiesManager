@@ -7,6 +7,7 @@ import {IsolatedBackupVerifier} from '../../host/isolated-backup-verifier.mjs';
 import {DRIVE_SCOPE} from '../../host/drive-auth.mjs';
 import {artifact, hostFixture, identity} from './portable-configuration.mjs';
 import {restoreFixture, restoreReport} from './ordinary-restore.mjs';
+import {report as savedModeReport} from './saved-mode.mjs';
 import {OrdinaryRestoreHost} from '../../host/ordinary-restore.mjs';
 
 export {identity};
@@ -15,11 +16,15 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const ref = bytes => ({bytes: bytes.length, sha256: hash(bytes)});
 const record = value => ({value: structuredClone(value), digest: hash(json(value))});
 
-export async function backupPreferencesFixture(directory, {beforeRelease, format = 1} = {}) {
+export async function backupPreferencesFixture(directory, {beforeRelease, format = 1, replacement = false, changedMode = false} = {}) {
   const target = hostFixture();
   const completeMedia = format === 6;
+  const archiveActor = '22222222-2222-4222-8222-222222222222';
+  const inspectedMode = savedModeReport();
+  const destinationToken = inspectedMode.data.current_snapshot.token;
+  if (!replacement) destinationToken.actor = archiveActor;
   const data = json({format, manifests: [{}], objects: [], complete_media: completeMedia, config_snapshot: null,
-    ...(completeMedia ? {origin_actor: '22222222-2222-4222-8222-222222222222',
+    ...(completeMedia ? {origin_actor: archiveActor,
       origin_generation: '33333333-3333-4333-8333-333333333333', notebook_feature: 1,
       feedback_feature: false, selected_feature: false, target_feature: {}} : {})});
   const prefs = json(artifact);
@@ -101,17 +106,21 @@ export async function backupPreferencesFixture(directory, {beforeRelease, format
   composition.driveAuth.oauth = () => ({setCredentials() {}, refreshAccessToken() { assert.fail('Unexpected refresh'); }});
   composition.driveAuth.account = async () => ({account: grant.account, tokens: grant.tokens});
   const ordinary = restoreFixture({report(selector, body, state) {
-    const suffix = completeMedia ? '-notebook' : '';
-    const operation = selector.replace(/-notebook$/, '');
+    const suffix = replacement ? '-replacement' : completeMedia ? '-notebook' : '';
+    const operation = selector.split('-')[0];
     assert.equal(selector, operation + suffix);
     const report = restoreReport(operation, body, state);
     report.operation = selector;
-    report.report_version = completeMedia ? 2 : 1;
+    report.report_version = replacement ? 3 : completeMedia ? 2 : 1;
     if (operation === 'prepare') {
       report.data.intent.archive_sha256 = hash(data);
       report.data.intent.restore_version = report.report_version;
       report.data.intent.complete_media = completeMedia;
       report.data.intent.staged_configuration_sha256 = null;
+      if (completeMedia) {
+        report.data.intent.actor = destinationToken.actor;
+        report.data.intent.mode_sha256 = changedMode ? '0'.repeat(64) : destinationToken.sha256;
+      }
       for (const summary of [report.data.preview.source, report.data.preview.target]) {
         summary.complete_media = completeMedia;
         summary.configuration_included = false;
@@ -124,7 +133,15 @@ export async function backupPreferencesFixture(directory, {beforeRelease, format
   }});
   ordinary.state.status = 'desired-generation-observed';
   const observer = target.f.observer, run = observer.run.bind(observer);
+  let modeReads = 0;
   observer.run = (action, packet) => {
+    if (action === 'local-mode-choice') {
+      assert.equal(packet.selector, 'inspect');
+      assert.equal(packet.input_base64, null);
+      modeReads++;
+      return {contract_version: 1, status: 'observed', observation: structuredClone(observer.lastObservation),
+        local_mode_raw: {status: 'reported', stdout_base64: Buffer.from(JSON.stringify(inspectedMode) + '\n').toString('base64')}};
+    }
     if (action !== 'ordinary-restore') return run(action, packet);
     ordinary.observer.lastObservation = observer.lastObservation;
     return ordinary.observer.run(action, packet);
@@ -163,7 +180,7 @@ export async function backupPreferencesFixture(directory, {beforeRelease, format
   };
   try { assert.equal((await composition.driveAuth.check()).status, 'connected'); }
   catch (error) { await close(); throw error; }
-  const snapshot = () => ({...target.snapshot(), releases, staged: [...staged],
+  const snapshot = () => ({...target.snapshot(), releases, modeReads, staged: [...staged],
     restoreSelectors: ordinary.calls.map(call => call.selector),
     restoreApply: ordinary.calls.findLast(call => call.selector.startsWith('apply'))?.input ?? null,
     restoreStatus: ordinary.calls.findLast(call => call.selector.startsWith('status'))?.input ?? null,

@@ -25,8 +25,8 @@ async function checkCorpus() {
   assert.equal(receipt.source.commit, 'efb05505bec17e086f940148442216f5bcf96f6c');
   assert.equal(receipt.source.compiled_commit, receipt.source.commit);
   assert.equal(receipt.source.tree, 'a4903c9787d7134fdd6d67c897f4e3cb8a1a21e5');
-  assert.equal(receipt.source.cargo_lock_sha256, source.cargoLockSha256);
-  assert.ok(receipt.source.sdk_source.endsWith('#' + source.sdkRevision));
+  assert.equal(receipt.source.cargo_lock_sha256, 'dd6ddeeb756da0a93c8e3d7020d2f7e92ba68026a1492d2312da1ad94b2472d1');
+  assert.ok(receipt.source.sdk_source.endsWith('#a0c6480be6785480c2e0da76a3c06697a18efae4'));
   assert.deepEqual((await readdir(corpus)).sort(), ['complete', 'media-omitted', 'receipt.json']);
   for (const [name, value] of Object.entries(receipt.cases)) {
     assert.equal(value.directory, name);

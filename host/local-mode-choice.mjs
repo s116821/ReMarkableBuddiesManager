@@ -1,5 +1,5 @@
 import {randomBytes,randomUUID,createHash} from 'node:crypto';
-import {strictJson} from './strict-json.mjs';
+import {strictJsonLine} from './strict-json.mjs';
 import {parseLocalModeRequest,parseLocalModeOriginal,parseLocalModeReport,parseLocalModeResult} from './local-mode-choice-protocol.mjs';
 import {validateResult} from './observation-protocol.mjs';
 import {MaintenanceIO} from './maintenance-io.mjs';
@@ -45,7 +45,7 @@ export class LocalModeChoiceHost {
   if(!q||Object.keys(q).sort().join()!=='status,stdout_base64'||q.status!=='reported'||v.status!=='observed'||!same(v.observation,sample)){const e=Error('Private transport refused');e.unsupported=q?.status==='unsupported';throw e;}
   if(typeof q.stdout_base64!=='string')throw Error('Private output refused');const raw=Buffer.from(q.stdout_base64,'base64');buffers?.push(raw);
   if(raw.length>16384||raw.toString('base64')!==q.stdout_base64)throw Error('Private output refused');
-  const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(raw);if(text.charCodeAt(0)===0xfeff||!text.endsWith('\n')||text.split('\n').length!==2)throw Error('Private framing refused');return {raw,report:strictJson(raw)};
+  return {raw,report:strictJsonLine(raw)};
  }
  async request(value){
   const q=parseLocalModeRequest(value);this.#expire();let v;
