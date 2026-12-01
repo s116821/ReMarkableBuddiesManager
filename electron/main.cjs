@@ -146,7 +146,8 @@ app.whenReady().then(async () => {
   notebook=new NotebookArchiveHost({observer:rawObserver,io,beforeIO:()=>invalidatePeers(notebook)});
   handwriting=new HandwritingRecordsHost({observer:rawObserver,io,beforeIO:()=>invalidatePeers(handwriting)});
   localMode=new LocalModeChoiceHost({observer:rawObserver,io,beforeIO:()=>invalidatePeers(localMode)});
-  isolatedRoot=new IsolatedRootHost({observer:rawObserver,io,beforeIO:()=>invalidatePeers(isolatedRoot)});
+  isolatedRoot=new IsolatedRootHost({observer:rawObserver,io,beforeIO:()=>invalidatePeers(isolatedRoot),
+    hasUnconfirmedBackup:connectionId=>localMode.hasUnconfirmedBackup(connectionId)});
   const {driveAuth, isolatedBackup} = backupComposition;
   tabletDrive = new TabletDriveSetupHost({observer: rawObserver, driveAuth, io, beforeIO: () => invalidatePeers(tabletDrive)});
   const {IsolatedBackupPreferences, isManagerMainFrame, watchBackupDocument,

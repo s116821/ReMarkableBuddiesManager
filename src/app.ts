@@ -167,6 +167,8 @@ export class App implements OnDestroy {
       if (!this.sharedPreferences().busy) this.sharedPreferenceController.hide();
     }
     if (this.isView('backup', 'setup') && !this.isolatedRoot().busy) this.clearIsolatedRoot();
+    if ((this.isView('backup', 'setup') || this.isView('backup', 'mode')) &&
+        !this.localModeChoice().busy && this.localModeChoice().view?.state === 'ready') this.localModeController.clear();
     if (this.isView('backup', 'account')) this.tabletDriveController.hide();
     if (this.isView('backup', 'cloud') && !this.cloudBackup().busy) this.clearCloudBackups();
     if (this.isView('settings', 'memory') && !this.memorySettings().busy) this.memorySettingsController.clear();
@@ -821,9 +823,9 @@ export class App implements OnDestroy {
   private localModeAdapter(){return {localModeChoice:(q:import('../host/local-mode-choice-protocol.mjs').LocalModeRequest)=>this.host.localModeChoice!(q)};}
   private clearLocalModePeers(preserveIsolatedReview=false){this.savedModeController.clear();this.savedConfigurationController.clear();this.exportController.clear();this.cleanupController.clear();this.handwritingController.clear();this.clearArchivePeers(preserveIsolatedReview);this.modelController.clear();this.productController.clear();this.basicController.clear();this.forgetController.clear();this.memoryInspectionController.clear();this.memoryController.clear();this.ownedController.clear();this.personalizationController.clear();this.runtimeController.clear();}
   canBeginLocalMode(){return !!this.host.localModeChoice&&this.profile().savedModeProbe&&!this.localModeChoice().busy&&!this.isolatedRoot().busy&&!this.localModePeerBusy();}
-  canChooseLocalMode(){const t=this.connection().observation;return this.canBeginLocalMode()&&!!t&&this.localModeChoice().view?.state==='ready'&&!this.localModeChoice().retained.some(r=>r.connection_id===t.connection_id&&r.state==='unknown');}
-  async beginLocalMode(){const t=this.connection().observation;if(!t||!this.canBeginLocalMode())return;this.clearLocalModePeers();await this.localModeController.begin(this.localModeAdapter(),t,async()=>{await this.connectionController.pauseObservation();return this.connection().observation===t&&this.profile().savedModeProbe;});}
-  async chooseLocalMode(){const t=this.connection().observation;if(!t||!this.canChooseLocalMode())return;this.clearLocalModePeers();await this.localModeController.choose(this.localModeAdapter(),t);}
+  canChooseLocalMode(backupSetup=false){const t=this.connection().observation;return this.canBeginLocalMode()&&!!t&&this.localModeChoice().backupSetup===backupSetup&&this.localModeChoice().view?.state==='ready'&&!this.localModeChoice().retained.some(r=>r.connection_id===t.connection_id&&r.state==='unknown');}
+  async beginLocalMode(backupSetup=false){const t=this.connection().observation;if(!t||!this.canBeginLocalMode())return;this.clearLocalModePeers();await this.localModeController.begin(this.localModeAdapter(),t,async()=>{await this.connectionController.pauseObservation();return this.connection().observation===t&&this.profile().savedModeProbe;},backupSetup);}
+  async chooseLocalMode(backupSetup=false){const t=this.connection().observation;if(!t||!this.canChooseLocalMode(backupSetup))return;this.clearLocalModePeers();await this.localModeController.choose(this.localModeAdapter(),t);}
   canRefreshLocalMode(r:LocalModeRetained){const t=this.connection().observation;return this.canBeginLocalMode()&&!!t&&t.connection_id===r.connection_id&&t.boot_id===r.boot_id;}
   async refreshLocalMode(r:LocalModeRetained){const t=this.connection().observation;if(!t||!this.canRefreshLocalMode(r))return;this.clearLocalModePeers();await this.localModeController.refresh(this.localModeAdapter(),t,r,async()=>{await this.connectionController.pauseObservation();return this.connection().observation===t;});}
   async stopLocalMode(){if(this.host.localModeChoice&&!this.isolatedRoot().busy&&!this.localModePeerBusy())await this.localModeController.stop(this.localModeAdapter(),()=>this.host.cancel());}
@@ -853,8 +855,12 @@ export class App implements OnDestroy {
   }
 
   canBeginIsolatedRoot() {
-    return !!this.host.isolatedRoot && !!this.connection().observation && this.profile().savedModeProbe &&
-      !this.isolatedRoot().busy && !this.isolatedRootPeerBusy();
+    const tablet = this.connection().observation;
+    const mode = this.localModeChoice();
+    return !!this.host.isolatedRoot && !!tablet && this.profile().savedModeProbe &&
+      !this.isolatedRoot().busy && !this.isolatedRootPeerBusy() &&
+      !(mode.backupSetup && mode.view?.state === 'ready') &&
+      !mode.retained.some(record => record.connection_id === tablet.connection_id && record.state === 'unknown');
   }
 
   canPrepareIsolatedRoot() {

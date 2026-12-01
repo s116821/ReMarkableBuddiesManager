@@ -11,10 +11,10 @@ const keys=v=>v&&typeof v==='object'&&!Array.isArray(v)?Object.keys(v).sort().jo
 const same=(a,b)=>a&&b&&a.connection_id===b.connection_id&&a.boot_id===b.boot_id;
 export class IsolatedRootHost {
  #editor=null;#records=new Map();#digest=null;#epoch=0;#active=null;#issued=new WeakMap();
- constructor({observer,store=new DriveStore(),io=new MaintenanceIO(),beforeIO=()=>{},now=()=>performance.now(),
+ constructor({observer,store=new DriveStore(),io=new MaintenanceIO(),beforeIO=()=>{},hasUnconfirmedBackup=()=>false,now=()=>performance.now(),
   uuid=randomUUID,reference=()=>randomBytes(32).toString('hex'),budgetMs=45000}={}){
   if(!Number.isSafeInteger(budgetMs)||budgetMs<1||budgetMs>45000)throw Error('Operation budget refused');
-  Object.assign(this,{observer,store,io,beforeIO,now,uuid,reference,budgetMs});
+  Object.assign(this,{observer,store,io,beforeIO,hasUnconfirmedBackup,now,uuid,reference,budgetMs});
  }
  invalidate(){
   this.#epoch++;
@@ -96,6 +96,7 @@ export class IsolatedRootHost {
    }
    if(!result){
     if(q.action==='retained')result=this.#value('none');
+    else if(this.hasUnconfirmedBackup(q.connection_id))result=this.#value('unavailable',q.reference);
     else if(q.action==='begin')result=await this.#begin(q,deadline);
     else result=await this.#dispatch(q,deadline);
    }
