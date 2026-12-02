@@ -71,11 +71,16 @@ export class DriveAuth {
     if (this.flow || this.work || ['cancelled', 'expired', 'denied', 'authorization-failed', 'revocation-unconfirmed'].includes(this.state.status)) return this.state;
     try {
       const snapshot = this.snapshot(); const { config, saved, grantRecord } = snapshot;
+      if (this.authorization?.clientDigest !== snapshot.clientRecord.digest) this.freshDigest = null;
       if (!config) return this.state = publicState('unconfigured');
       if (!saved) return this.state = publicState('disconnected', null, null, registrationError(snapshot));
       if (this.freshDigest === grantRecord.digest && this.state.status === 'connected' && saved.tokens.expiry_date > Date.now()) return this.state;
       return this.publish('cached', saved.account, saved.checkedAt, snapshot);
-    } catch { return this.state = publicState('unavailable', null, null, 'storage-unavailable'); }
+    } catch {
+      return this.state = publicState('unavailable', null, null, 'storage-unavailable');
+    } finally {
+      if (this.state.status !== 'connected') this.#invalidateRead();
+    }
   }
   publish(status, account, checkedAt, snapshot) {
     if (!this.authorization || this.authorization.clientDigest !== snapshot.clientRecord.digest || this.authorization.grantDigest !== snapshot.grantRecord.digest) {

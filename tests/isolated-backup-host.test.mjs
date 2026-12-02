@@ -302,6 +302,39 @@ test('external registration and grant changes refuse before capture or completio
   }
 });
 
+test('checking status after registration replacement cancels a pending read and closes its guard', {timeout: 5000}, async t => {
+  const f = fixture(t), entered = deferred(), aborted = deferred();
+  const guard = new AbortController();
+  let closes = 0, reads = 0;
+  f.store.openReadGuard = async () => ({
+    signal: guard.signal,
+    async check() {},
+    async close() { closes++; guard.abort(); },
+  });
+  f.reads.list = ({signal}) => {
+    reads++;
+    signal.addEventListener('abort', aborted.resolve, {once: true});
+    entered.resolve(signal);
+    return aborted.promise;
+  };
+  await f.auth.check();
+  const query = bounds(new AbortController().signal);
+  const opened = f.auth.openBackupRead(query.signal);
+  assert.equal(opened.status, 'qualified');
+  const pending = assert.rejects(opened.binding.list(query), /authorization-failed/);
+  const providerSignal = await entered.promise;
+
+  f.replaceClient();
+  assert.equal(f.auth.status().status, 'cached');
+  assert.ok(providerSignal.aborted);
+  assert.ok(opened.signal.aborted);
+  await pending;
+  assert.equal(closes, 1);
+  await assert.rejects(opened.binding.list(query), /authorization-failed/);
+  assert.equal(reads, 1);
+  assert.equal(f.auth.openBackupRead(query.signal).status, 'unavailable');
+});
+
 test('host disposal revokes a retained marker and process restarts cannot recover it', async t => {
   const f = fixture(t);
   await f.auth.check();
