@@ -28,12 +28,6 @@ def build_debian(source: Path, destination: Path, version: str) -> None:
         application = root / INSTALL_PATH.lstrip("/")
         application.parent.mkdir(parents=True)
         shutil.copytree(source, application)
-        application.chmod(0o755)
-        for path in application.rglob("*"):
-            mode = 0o755 if path.is_dir() or path.relative_to(application).as_posix() in EXECUTABLES else 0o644
-            path.chmod(mode)
-        # Standard Chromium setuid sandbox, installed only by the OS package manager.
-        (application / "chrome-sandbox").chmod(0o4755)
 
         control = root / "DEBIAN"
         control.mkdir()
@@ -52,6 +46,12 @@ def build_debian(source: Path, destination: Path, version: str) -> None:
             f"Exec={INSTALL_PATH}/{APP_NAME}\nTerminal=false\nCategories=Utility;\n",
             encoding="utf-8",
         )
+        root.chmod(0o755)
+        executables = {application / name for name in EXECUTABLES}
+        for path in root.rglob("*"):
+            path.chmod(0o755 if path.is_dir() or path in executables else 0o644)
+        # Standard Chromium setuid sandbox, installed only by the OS package manager.
+        (application / "chrome-sandbox").chmod(0o4755)
         subprocess.run(
             ["dpkg-deb", "--root-owner-group", "-Zgzip", "--build", str(root), str(destination)],
             check=True,
