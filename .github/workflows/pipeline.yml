@@ -121,8 +121,14 @@ jobs:
         run: |
           mkdir -p dist/manager/browser out/packages/ReMarkableBuddiesManager-linux-x64
           unzip -q "$RUNNER_TEMP/packages/manager-browser.zip" -d dist/manager/browser
-          unzip -q "$RUNNER_TEMP/packages/manager-linux-x64.zip" -d out/packages/ReMarkableBuddiesManager-linux-x64
+          unzip -q "$RUNNER_TEMP/packages/manager-linux-x64.zip" -x manager-linux-x64.deb -d out/packages/ReMarkableBuddiesManager-linux-x64
           cp dist/manager/browser/build-info.json electron/build-info.json
+      - name: Verify retained Debian package without installing it
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          unzip -p "$RUNNER_TEMP/packages/manager-linux-x64.zip" manager-linux-x64.deb > "$RUNNER_TEMP/manager-linux-x64.deb"
+          python cicd/release/build.py verify-debian --tag "$TAG" --sha "$SHA" --output "$RUNNER_TEMP"
       - name: Extract verified Windows artifacts without rebuilding
         if: runner.os == 'Windows'
         shell: pwsh

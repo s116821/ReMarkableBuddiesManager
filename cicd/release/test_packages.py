@@ -1,6 +1,8 @@
 """Project ZIP identity/modes and corruption controls; no application compilation."""
 import json
+import os
 from pathlib import Path
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -10,8 +12,10 @@ from unittest.mock import patch
 import zipfile
 from artifacts import Release, sha256
 from build import assemble, verify_packages
+from debian import ARCHIVE_NAME, verify_debian
 
 class PackageControls(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("dpkg-deb"), "requires dpkg-deb on Linux")
     def test_assembled_inventory_identity_modes_and_corruption(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -24,6 +28,7 @@ class PackageControls(unittest.TestCase):
                 dest = root / directory; dest.mkdir(parents=True)
                 (dest / "index.html").write_text("synthetic only")
                 (dest / "ReMarkableBuddiesManager").write_text("synthetic executable marker")
+            (dest / "chrome-sandbox").write_text("synthetic Chromium helper")
             packages = root / "packages"
             with patch("build.source_identity") as source:
                 assemble(root, candidate, packages)
@@ -34,8 +39,10 @@ class PackageControls(unittest.TestCase):
                 with zipfile.ZipFile(packages / filename) as archive:
                     mode = archive.getinfo("ReMarkableBuddiesManager").external_attr >> 16
                     self.assertEqual(stat.S_IMODE(mode), 0o755 if executable else 0o644)
+                    if executable:
+                        installer = archive.extract(ARCHIVE_NAME, root)
+                        verify_debian(Path(installer), root / "electron/build-info.json", candidate.tag[1:])
             # Execute the actual standard Linux extractor on the generated CI ZIP.
-            import os
             if os.name != "nt":
                 # A fresh checkout has electron/, but neither generated parent chain.
                 checkout = root / "fresh-checkout"
@@ -49,6 +56,7 @@ class PackageControls(unittest.TestCase):
                                cwd=checkout, env=dict(os.environ, RUNNER_TEMP=str(root)), check=True)
                 dest = checkout / "out/packages/ReMarkableBuddiesManager-linux-x64"
                 self.assertEqual(stat.S_IMODE((dest / "ReMarkableBuddiesManager").stat().st_mode), 0o755)
+                self.assertFalse((dest / ARCHIVE_NAME).exists())
                 for file in ("dist/manager/browser/build-info.json", "electron/build-info.json"):
                     self.assertEqual(json.loads((checkout / file).read_text()), info)
             # A self-consistent manifest cannot authorize a different embedded identity.

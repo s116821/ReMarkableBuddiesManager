@@ -22,6 +22,16 @@ and [Manager foundation guide](https://github.com/s116821/RemarkableBuddiesDocs/
 The tablet application is [ReMarkableBuddies](https://github.com/s116821/ReMarkableBuddies).
 Manager and Rust have independent [release streams](https://github.com/s116821/RemarkableBuddiesManager/releases).
 
+## Install Manager on Ubuntu 24.04 x64
+
+Extract `manager-linux-x64.deb` from the verified Manager release's
+`manager-linux-x64.zip`, then run `sudo apt install ./manager-linux-x64.deb` from
+its directory. Open **ReMarkableBuddies Manager** from the application menu.
+The package installs Chromium's sandbox helper with the ownership and permissions
+Electron expects. To read a tablet, set up the protected profile and launch
+Manager with the environment described in the [wired observation guide](docs/wired-observation.md).
+Use `/opt/ReMarkableBuddiesManager/ReMarkableBuddiesManager` as the executable.
+
 ## Develop
 
 Use Node **24.21.0** (see `.node-version`) and Git. No private account, agent or tablet is needed.
