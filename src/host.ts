@@ -205,6 +205,7 @@ export const unsupportedDrive: DriveAdapter = { status: async () => unavailableD
   check: async () => unavailableDrive(), cancel: async () => unavailableDrive(), disconnect: async () => unavailableDrive(), revoke: async () => unavailableDrive() };
 export function currentHost(): ManagerHost {
   return window.managerHost ?? Object.freeze({
+    canRequestWiredRead: isLoopbackHelper(),
     tabletDriveSetup: async (request: TabletDriveSetupRequest) => {
       if (!isLoopbackHelper()) throw Error('Tablet Drive helper unavailable');
       const read = legacyBridge<TabletDriveSetupRequest, unknown>('/manager-tablet-drive', 'Tablet Drive', 8192,

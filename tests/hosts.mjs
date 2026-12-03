@@ -50,7 +50,7 @@ async function installFixture(context, localOrigin) {
 async function verify(page, host, fixture) {
   let releasePending;
   await page.getByRole('heading', { name: 'Tablet', exact: true }).waitFor();
-  assert.equal(await page.getByRole('heading', { name: 'Not configured', exact: true }).count(), 1);
+  assert.equal(await page.getByRole('heading', { name: 'Tablet not checked', exact: true }).count(), 1);
   assert.equal(await page.getByText(`${host} edition`, { exact: true }).count(), 1);
   assert.equal(await page.getByTestId('version').textContent(), info.version);
   assert.equal(await page.getByText('Coming in a later release', { exact: true }).count(), 0);
@@ -182,8 +182,8 @@ async function verifyStyles(page, host) {
   await page.keyboard.press('Tab'); // read tablet state
   await verifyFocus(page.getByRole('button', { name: 'Read tablet state' }));
   assert.equal(await page.getByRole('button', { name: 'Disconnect', exact: true }).isDisabled(), true);
-  await page.keyboard.press('Tab'); // connection setup guide
-  await page.keyboard.press('Tab'); // refresh
+  assert.equal(await page.getByRole('link', { name: /Connection setup guide/ }).count(), 0);
+  await page.keyboard.press('Tab'); // refresh is next on an unchecked host
   assert.equal(await refresh.evaluate(el => el === document.activeElement), true);
   await verifyFocus(refresh);
   await page.keyboard.press('Tab');
