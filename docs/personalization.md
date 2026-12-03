@@ -1,12 +1,13 @@
 # Personalization editor
 
-Both the local browser/helper and Electron Manager can inspect and edit the
-supported Buddy configuration field through the hard-wired SSH host adapter.
-Owning central change is `manager-personalization`. This uses the real fixed CLI
-from [Rust PR39 source ac60b62f](https://github.com/s116821/ReMarkableBuddies/pull/39)
-and its [pinned public interface](https://github.com/s116821/ReMarkableBuddiesDocs/blob/66e8d9b1cc8efd8d971174c2594d6dd05e813fdb/docs/personalization-config.md).
-Unmerged source parents and actual deployment qualification remain prerequisites;
-an older installed Buddy must refuse rather than accept a fabricated field.
+The browser helper and Electron Manager can inspect and edit personalization
+over direct USB. Existing Buddy installations that support the editor can save
+under their existing maintenance rules. A running Buddy applies the preference
+to its next accepted request when the verified save receipt says so. This
+behavior is available in the combined Buddy preview. Physical wired
+verification of the paired change remains pending.
+[Central personalization spec](https://github.com/s116821/ReMarkableBuddiesDocs/pull/220)
+· [Buddy preview change](https://github.com/s116821/ReMarkableBuddies/pull/249)
 
 Read tablet state, then Read personalization. A valid response shows the exact
 saved text and enabled flag. Save preserves valid multiline Unicode and leading
@@ -17,12 +18,14 @@ not16,384 characters, and NUL or malformed Unicode refuses. Disable retains the
 saved text; Clear resets it to empty and disabled. These actions preserve other
 configuration, conversations and learned handwriting records.
 
-A successful mutation says **Saved on disk — restart required**. It verifies
-only the backend's configuration readback. Inspect says running activation is
-unverified. The editor never stops/restarts a service, queries a Buddy admin API,
-or claims the setting applied to a running/in-flight/next request. A held runtime
-or maintenance lease reports busy: use the separately qualified manual maintenance
-procedure before writing. This increment does not implement controlled restart.
+A successful change confirms the configuration readback. A Buddy that supports
+the next-request preference boundary can report **Saved on tablet. Applies to the
+next request.** The message describes when Buddy will read the preference.
+Actual use by a request requires separate verification.
+Other verified writes show **Saved on disk**, with **restart required** when the
+installed Buddy reports that requirement. A busy response can indicate a held
+runtime or maintenance lease. Follow the existing maintenance procedure if
+required by that installation.
 
 Every mutation uses the whole-config revision from the last valid inspection and
 binds to the observed wired connection/boot identity. Concurrent changes require
@@ -42,6 +45,11 @@ launcher and selects a known executable: `/home/root/.local/lib/remarkable-buddi
 for the installed RM2 package or `/opt/bin/reader-buddy` for standalone installs.
 A standalone CLI can also be used when there is no Reader unit or launcher.
 The host runs the fixed personalization operation against the usual config path.
+On writes, it adds the fixed `REMARKABLE_BUDDIES_PERSONALIZATION_NEXT_REQUEST=1`
+capability to the command environment. Older Buddy versions keep their existing
+report and maintenance behavior. A compatible Buddy may return `next-request`
+with verified writes when this capability is present. Without it, Buddy preserves
+the original v1 successful-write and busy behavior for older Manager versions.
 Service launch arguments stay with the service. Personalization text travels as
 encoded JSON through child/SSH stdin. Existing host trust, bound USB interface/source route, credential custody
 and change notifications remain required. Connection fingerprint must match before
