@@ -24,11 +24,14 @@ async function isolate(context, localOrigin) {
 async function verify(page, expected) {
   const connection = page.locator('section[aria-labelledby="connection-title"]');
   await connection.getByRole('heading', { name: 'Tablet not checked', exact: true }).waitFor();
+  const usbHint = connection.getByText('Read the tablet’s model, firmware and Buddy service over USB.', { exact: true });
+  assert.equal(await usbHint.isVisible(), true);
   assert.equal(await connection.getByRole('link', { name: /Connection setup guide/ }).count(), 0);
   assert.equal(await connection.getByRole('alert').count(), 0);
   await page.getByRole('button', { name: 'Read tablet state' }).click();
   if (expected === 'observed') {
     await page.getByTestId('tablet-model').filter({ hasText: 'reMarkable 1.0' }).waitFor();
+    assert.equal(await usbHint.count(), 0);
     const installed = page.getByTestId('installed-version');
     assert.match(await installed.textContent(), /0\.79\.0_pre9-r0 — recorded by Vellum/);
     assert.match(await installed.textContent(), /Signature and executable ownership unverified/);
