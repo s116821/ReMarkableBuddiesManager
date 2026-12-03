@@ -103,8 +103,11 @@ export interface ManagerHost extends ObservationAdapter, InspectionAdapter {
   readonly transport: 'not-configured' | 'wired-maintenance';
 }
 declare global { interface Window { managerHost?: ManagerHost } }
+function canRequestBrowserWiredRead(): boolean {
+  return location.protocol === 'http:' && location.hostname === '127.0.0.1';
+}
 async function helper(action: 'observe' | 'cancel' | 'inspect-owned' | 'inspect-runtime'): Promise<ObservationResult | InspectionResult | RuntimeResult> {
-  if (location.hostname !== '127.0.0.1' || location.protocol !== 'http:') return { contract_version: 1, status: 'unconfigured', observation: null };
+  if (!canRequestBrowserWiredRead()) return { contract_version: 1, status: 'unconfigured', observation: null };
   try {
     const response = await fetch('/manager-host', { method: 'POST', credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }), signal: AbortSignal.timeout(14000) });
@@ -136,6 +139,7 @@ export function currentHost(): ManagerHost {
       const raw = new Uint8Array(bytes); let offset = 0; for (const chunk of chunks) { raw.set(chunk, offset); offset += chunk.byteLength; }
       return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw));
     } }, driveAuth: browserDrive, contract_version: 1 as const, kind: 'browser' as const, transport: 'not-configured' as const,
+    canRequestWiredRead: canRequestBrowserWiredRead(),
     portableConfiguration: async (request:import('../host/portable-configuration-protocol.mjs').PortableRequest|null)=>{
       if(location.hostname!=='127.0.0.1'||location.protocol!=='http:')throw Error('Portable preferences helper unavailable');
       const pending=fetch('/manager-portable-configuration',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(request),signal:AbortSignal.timeout(14000)});request=null;const response=await pending;

@@ -22,15 +22,25 @@ async function isolate(context, localOrigin) {
   });
 }
 async function verify(page, expected) {
+  const connection = page.locator('section[aria-labelledby="connection-title"]');
+  await connection.getByRole('heading', { name: 'Tablet not checked', exact: true }).waitFor();
+  const usbHint = connection.getByText('Read the tablet’s model, firmware and Buddy service over USB.', { exact: true });
+  assert.equal(await usbHint.isVisible(), true);
+  assert.equal(await connection.getByRole('link', { name: /Connection setup guide/ }).count(), 0);
+  assert.equal(await connection.getByRole('alert').count(), 0);
   await page.getByRole('button', { name: 'Read tablet state' }).click();
   if (expected === 'observed') {
     await page.getByTestId('tablet-model').filter({ hasText: 'reMarkable 1.0' }).waitFor();
+    assert.equal(await usbHint.count(), 0);
     const installed = page.getByTestId('installed-version');
     assert.match(await installed.textContent(), /0\.79\.0_pre9-r0 — recorded by Vellum/);
     assert.match(await installed.textContent(), /Signature and executable ownership unverified/);
     assert.equal(await installed.getByRole('alert').textContent(), 'Firmware mismatch. The package requires 3.27.0.172. The tablet reports 3.28.0.172.');
     assert.equal(await page.getByRole('button', { name: 'Install unavailable' }).isDisabled(), true);
-  } else await page.getByRole('heading', { name: expected === 'unconfigured' ? 'Not configured' : 'Host transport unavailable' }).waitFor();
+  } else {
+    await page.getByRole('heading', { name: expected === 'unconfigured' ? 'Not configured' : 'Host transport unavailable' }).waitFor();
+    if (expected === 'unconfigured') await connection.getByRole('link', { name: /Connection setup guide/ }).waitFor();
+  }
   for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 1000 });
     await page.mouse.move(0, 0);
@@ -38,7 +48,11 @@ async function verify(page, expected) {
     assert.equal(await page.getByRole('button', { name: 'Read tablet state' }).evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(34, 77, 64)');
   }
   const disconnect=page.getByRole('button', { name: 'Disconnect', exact: true });
-  if(expected==='observed'){await disconnect.click();await page.getByRole('heading', { name: 'Disconnected', exact: true }).waitFor();}
+  if(expected==='observed'){
+    await disconnect.click();
+    await connection.getByRole('heading', { name: 'Disconnected', exact: true }).waitFor();
+    assert.equal(await connection.getByRole('alert').count(), 0);
+  }
   else assert.equal(await disconnect.isDisabled(),true,'No active connection is available to disconnect');
   assert.equal(await page.getByTestId('tablet-model').count(), 0);
   assert.equal(await page.evaluate(() => typeof window.require), 'undefined');
