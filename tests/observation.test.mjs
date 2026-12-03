@@ -100,8 +100,16 @@ test('changed tablet boot stops polling and cannot silently switch observed iden
   try { await controller.connect(); await event; assert.equal(controller.state.observation, null); assert.equal(reads, 2); }
   finally { controller.dispose(); }
 });
-test('versioned result rejects privileged fields and unverified installed-version claims', () => {
+test('versioned result accepts local package metadata and rejects privileged or unsupported claims', () => {
   validateResult(observed(observation));
+  const recorded = { ...observation, installed_version: '0.79.0_pre9-r0', installed_firmware: '3.28.0.172' };
+  validateResult(observed(recorded));
+  validateResult(observed({ ...recorded, installed_firmware: null }));
+  assert.throws(() => validateResult(observed({ ...recorded, installed_firmware: '>=3.28.0.172' })));
+  assert.throws(() => validateResult(observed({ ...recorded, installed_version: '0.79.0_pre9-r0\n' })));
+  assert.throws(() => validateResult(observed({ ...recorded, installed_version: null })));
+  assert.throws(() => validateResult(observed({ ...recorded, provenance: 'verified' })));
+  assert.throws(() => validateResult(observed({ ...observation, installed_version: '0.79.0_pre9-r0' })));
   assert.throws(() => validateResult(observed({ ...observation, installed_version: 'v1.2.3' })));
   assert.throws(() => validateResult({ ...observed(observation), password: 'secret' }));
 });

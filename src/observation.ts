@@ -2,7 +2,7 @@ export interface TabletObservation {
   model: string | null; firmware: string | null; firmware_conflict: boolean; architecture: string | null;
   boot_id: string; connection_id: string;
   service: { LoadState: string | null; ActiveState: string | null; SubState: string | null };
-  installed_version: null; provenance: 'unknown';
+  installed_version: string | null; installed_firmware?: string | null; provenance: 'unknown';
 }
 export type ObservationStatus = 'unconfigured' | 'unsupported-host' | 'disconnected' | 'untrusted' | 'authentication-required' |
   'timeout' | 'cancelled' | 'cable-lost' | 'observation-unavailable' | 'observed';

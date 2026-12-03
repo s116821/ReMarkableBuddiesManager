@@ -17,6 +17,11 @@ import time
 
 PEER = '10.11.99.1'
 LIMIT = 65536
+PACKAGE_LIMIT = 1024 * 1024
+VELLUM_DATABASE = '/home/root/.vellum/lib/apk/db/installed'
+VELLUM_EXTRA_LAYER = '/home/root/.vellum/lib/apk/db-uvol'
+APK_VERSION = re.compile(r'[0-9][A-Za-z0-9._+]{0,84}-r[0-9]{1,8}')
+EXACT_FIRMWARE = re.compile(r'remarkable-os=([0-9]{1,8}(?:\.[0-9]{1,8}){3})-r[0-9]{1,8}')
 OWNED_COMMAND = '/usr/bin/env -i HOME=/home/root PATH=/opt/bin:/usr/bin:/bin REMARKABLE_BUDDIES_CONFIG=/home/root/.config/remarkable-buddies/config.json /opt/bin/reader-buddy --inspect-owned-data'
 COMMAND = 'uname -m; systemctl show reader-buddy.service --no-pager -p LoadState -p ActiveState -p SubState'
 STATUSES = {'unconfigured', 'unsupported-host', 'disconnected', 'untrusted', 'authentication-required',
@@ -156,9 +161,9 @@ def read_key(config, paramiko):
 
 
 class Reads:
-    def __init__(self, sftp):
+    def __init__(self, sftp, budget=LIMIT):
         self.sftp = sftp
-        self.remaining = LIMIT
+        self.remaining = budget
 
     def file(self, path, limit=4096, optional=False):
         try:
@@ -207,7 +212,45 @@ def setting(text, key):
     return safe_value(matches[0]) if len(matches) == 1 else None
 
 
-def inspect(transport):
+def installed_buddy(sftp):
+    """Read only the root-layer record. It does not prove ownership of any file."""
+    try:
+        try:
+            sftp.lstat(VELLUM_EXTRA_LAYER)
+        except FileNotFoundError:
+            pass
+        else:
+            return None, None
+        if sftp.normalize(VELLUM_DATABASE) != VELLUM_DATABASE:
+            return None, None
+        database = Reads(sftp, PACKAGE_LIMIT).file(VELLUM_DATABASE, limit=PACKAGE_LIMIT)
+    except (OSError, UnicodeError, Refusal):
+        return None, None
+
+    records = []
+    for stanza in database.split('\n\n'):
+        fields = [line.partition(':') for line in stanza.split('\n')]
+        names = [value for key, sep, value in fields if key == 'P' and sep]
+        if 'remarkable-buddies' not in names:
+            continue
+        if names != ['remarkable-buddies']:
+            return None, None
+        records.append(fields)
+    if len(records) != 1:
+        return None, None
+    versions = [value for key, sep, value in records[0] if key == 'V' and sep]
+    if len(versions) != 1 or not APK_VERSION.fullmatch(versions[0]):
+        return None, None
+    dependencies = [value for key, sep, value in records[0] if key == 'D' and sep]
+    firmware_deps = [
+        dependency for dependency in dependencies[0].split()
+        if re.split('[<=>~]', dependency.lstrip('!'), maxsplit=1)[0] == 'remarkable-os'
+    ] if len(dependencies) == 1 else []
+    firmware = EXACT_FIRMWARE.fullmatch(firmware_deps[0]) if len(firmware_deps) == 1 else None
+    return versions[0], firmware[1] if firmware else None
+
+
+def inspect(transport, *, include_package=False):
     import paramiko
     sftp = paramiko.SFTPClient.from_transport(transport)
     sftp.get_channel().settimeout(2)
@@ -241,12 +284,14 @@ def inspect(transport):
                 key, _, value = line.partition('=')
                 if key in service and re.fullmatch(r'[a-z-]{1,32}', value):
                     service[key] = value
+            package = installed_buddy(sftp) if include_package else (None, None)
             if reads.file('/proc/sys/kernel/random/boot_id') != boot or reads.os_release() != os_release or reads.file('/usr/share/remarkable/update.conf', optional=True) != update:
                 raise Refusal('observation-unavailable')
             # A missing unit is an observed service state, not package/provenance absence.
             return {'model': model, 'firmware': firmware, 'firmware_conflict': bool(os_version and update_version and os_version != update_version),
                     'architecture': architecture, 'boot_id': boot, 'service': service,
-                    'installed_version': None, 'provenance': 'unknown'}
+                    'installed_version': package[0], 'provenance': 'unknown',
+                    **({'installed_firmware': package[1]} if include_package else {})}
         finally:
             channel.close()
     finally:
@@ -294,7 +339,11 @@ def inspect_owned(transport):
         channel.close()
 
 
-def observe(config, snapshot=wired_snapshot, dial=bound_socket, inspection=inspect, notices=None, expected_connection=None):
+def inspect_observation(transport):
+    return inspect(transport, include_package=True)
+
+
+def observe(config, snapshot=wired_snapshot, dial=bound_socket, inspection=inspect_observation, notices=None, expected_connection=None):
     import paramiko
     baseline = snapshot(config)
     if expected_connection is not None and hashlib.sha256(json.dumps(baseline, sort_keys=True).encode()).hexdigest() != expected_connection:
@@ -401,7 +450,7 @@ def main():
                     config = load_config(os.environ['MANAGER_WIRED_CONFIG'])
             except (OSError, ValueError, TypeError, KeyError):
                 raise Refusal('unconfigured') from None
-            inspection_fn = inspect_owned if owned else inspect
+            inspection_fn = inspect_owned if owned else inspect_observation
             observation = windows_wired.observe(config, sys.modules[__name__], inspection=inspection_fn) if sys.platform == 'win32' else observe(config, inspection=inspection_fn)
             if owned:
                 inspection = observation.pop('_inspection')

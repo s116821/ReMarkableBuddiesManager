@@ -29,6 +29,7 @@ PACKAGED = '/home/root/.local/lib/remarkable-buddies/reader-buddy'
 QUERY = 'systemctl show --no-pager --property=ExecStart --value reader-buddy.service'
 ENV = ('/usr/bin/env -i HOME=/home/root PATH=/opt/bin:/usr/bin:/bin '
        'REMARKABLE_BUDDIES_CONFIG=/home/root/.config/remarkable-buddies/config.json')
+CAPABILITY = 'REMARKABLE_BUDDIES_PERSONALIZATION_NEXT_REQUEST=1'
 
 class Notice:
     def recv(self, _):
@@ -38,11 +39,13 @@ class Notice:
         pass
 
 class PreferencePeer(Peer):
-    def __init__(self, operation, code, launcher):
+    def __init__(self, operation, code, launcher, activation):
         super().__init__()
         self.operation, self.code, self.received = operation, code, None
         self.launcher = launcher
-        self.expected_command = f'{ENV} {launcher or LEGACY} --personalization-operation {operation}'
+        self.activation = activation
+        prefix = ENV if operation == 'inspect' else f'{ENV} {CAPABILITY}'
+        self.expected_command = f'{prefix} {launcher or LEGACY} --personalization-operation {operation}'
 
     def check_channel_exec_request(self, channel, command):
         command = command.decode()
@@ -75,7 +78,7 @@ class PreferencePeer(Peer):
                 raw.extend(part)
             self.received = json.loads(raw) if raw else None
             report = {'report_version': 1, 'operation': self.operation, 'status': 'ok', 'disk_reload_verified': True,
-                      'runtime_activation': 'unverified' if self.operation == 'inspect' else 'restart-required',
+                      'runtime_activation': self.activation,
                       'config_sha256': 'c'*64, 'personalization': {'schema_version': 1,
                       'enabled': self.operation not in ('disable', 'clear'), 'text': '' if self.operation == 'clear' else TEXT}}
             channel.sendall(json.dumps(report).encode() if self.code == 0 else b'PRIVATE_STDOUT_SENTINEL')
@@ -129,14 +132,16 @@ class Transport(unittest.TestCase):
     @unittest.skipUnless(sys.platform == 'linux', 'Owned POSIX socket/private-key fixture; not native Windows qualification')
     def test_actual_ssh_fixed_command_exact_stdin_and_unknown_older_cli(self):
         cases = [
-            ('inspect', 0, None), ('inspect', 0, LEGACY), ('inspect', 0, PACKAGED),
-            ('set', 0, PACKAGED), ('disable', 0, LEGACY), ('clear', 0, LEGACY),
-            ('set', 2, PACKAGED), ('set', 127, PACKAGED), ('set', 0, '/tmp/reader-buddy'),
+            ('inspect', 0, None, 'unverified'), ('inspect', 0, LEGACY, 'unverified'),
+            ('inspect', 0, PACKAGED, 'unverified'), ('set', 0, PACKAGED, 'restart-required'),
+            ('set', 0, PACKAGED, 'next-request'), ('disable', 0, LEGACY, 'next-request'),
+            ('clear', 0, LEGACY, 'unverified'), ('set', 2, PACKAGED, None),
+            ('set', 127, PACKAGED, None), ('set', 0, '/tmp/reader-buddy', None),
         ]
-        for operation, code, launcher in cases:
-            with self.subTest(operation=operation, code=code, launcher=launcher), tempfile.TemporaryDirectory() as folder:
+        for operation, code, launcher, activation in cases:
+            with self.subTest(operation=operation, code=code, launcher=launcher, activation=activation), tempfile.TemporaryDirectory() as folder:
                 key = paramiko.RSAKey.generate(2048); keypath = Path(folder)/'identity'; key.write_private_key_file(str(keypath)); keypath.chmod(0o600)
-                hostkey = paramiko.RSAKey.generate(2048); client, server = socket.socketpair(); peer = PreferencePeer(operation, code, launcher)
+                hostkey = paramiko.RSAKey.generate(2048); client, server = socket.socketpair(); peer = PreferencePeer(operation, code, launcher, activation)
                 transport = paramiko.Transport(server); transport.add_server_key(hostkey); transport.set_subsystem_handler('sftp',paramiko.SFTPServer,Files)
                 transport.start_server(event=threading.Event(),server=peer)
                 progress = {'dispatched':False}
@@ -160,6 +165,7 @@ class Transport(unittest.TestCase):
                     else: self.assertEqual(peer.received,{'contract_version':1,'expected_config_sha256':'c'*64})
                     self.assertEqual(receipt['outcome'],'read-only' if operation=='inspect' else 'unknown' if code else 'verified')
                     if code: self.assertIsNone(receipt['report']); self.assertEqual(receipt['status'],'unsupported')
+                    else: self.assertEqual(receipt['report']['runtime_activation'], activation)
                 finally:
                     transport.close(); server.close(); client.close()
 
