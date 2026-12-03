@@ -12,10 +12,9 @@ from unittest.mock import patch
 import zipfile
 from artifacts import Release, sha256
 from build import assemble, verify_packages
-from debian import ARCHIVE_NAME, verify_debian
+from debian import ARCHIVE_NAME, build_debian, verify_debian
 
 class PackageControls(unittest.TestCase):
-    @unittest.skipUnless(shutil.which("dpkg-deb"), "requires dpkg-deb on Linux")
     def test_assembled_inventory_identity_modes_and_corruption(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -29,8 +28,23 @@ class PackageControls(unittest.TestCase):
                 (dest / "index.html").write_text("synthetic only")
                 (dest / "ReMarkableBuddiesManager").write_text("synthetic executable marker")
             (dest / "chrome-sandbox").write_text("synthetic Chromium helper")
+            (dest / "version").write_text("44.4.5")
+            metadata = dest / "resources/app/package.json"
+            metadata.parent.mkdir(parents=True)
+            metadata.write_text(json.dumps(dict(name="remarkable-buddies-manager", version=candidate.tag[1:])))
+            (dest / "LICENSE").write_text("fixture license")
+            for entry in dest.rglob("*"):
+                entry.chmod(0o755 if entry.is_dir() or entry.name == "ReMarkableBuddiesManager" else 0o644)
             packages = root / "packages"
-            with patch("build.source_identity") as source:
+            real_installer = shutil.which("dpkg-deb")
+
+            def build_fixture(source, destination, version):
+                if real_installer:
+                    build_debian(source, destination, version)
+                else:
+                    destination.write_bytes(b"Linux installer stand-in")
+
+            with patch("build.source_identity") as source, patch("build.build_debian", build_fixture):
                 assemble(root, candidate, packages)
                 source.assert_called_once_with(root, candidate)
             verified = verify_packages(packages, candidate)
@@ -39,7 +53,7 @@ class PackageControls(unittest.TestCase):
                 with zipfile.ZipFile(packages / filename) as archive:
                     mode = archive.getinfo("ReMarkableBuddiesManager").external_attr >> 16
                     self.assertEqual(stat.S_IMODE(mode), 0o755 if executable else 0o644)
-                    if executable:
+                    if executable and real_installer:
                         installer = archive.extract(ARCHIVE_NAME, root)
                         verify_debian(Path(installer), root / "electron/build-info.json", candidate.tag[1:])
             # Execute the actual standard Linux extractor on the generated CI ZIP.

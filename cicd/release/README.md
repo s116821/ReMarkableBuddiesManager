@@ -29,7 +29,7 @@ changes retain metadata checks without compilation or publication.
 | admission.py | Refuse ambiguous/nonforward main ranges and require the exact canonical merged main PR. |
 | freeze.py, semantic_source.py | Bind the maintained tool's candidate to clean exact source and eligible scoped subject; reject premature 1.0. No custom version calculation. |
 | build.py, artifacts.py | Assemble fixed browser/Windows/Linux ZIPs with Linux executable modes and embedded build identity; verify exact inventory/provenance/digests. No command orchestration. |
-| debian.py | Build the Linux ZIP's Debian installer with `dpkg-deb`. Linux integration checks the downloaded installer identity, launcher and sandbox helper permissions without installing it. |
+| package-debian.mjs, debian.py | Package the staged Electron app with the pinned `electron-installer-debian` build dependency. Linux integration checks the retained installer identity, launcher and sandbox helper permissions without installing it. |
 | verify_release.py | Verify the same release ID, retained remote bytes and only-missing inventory around maintained publisher Actions. |
 
 The pipeline passes immutable artifact IDs to integration and publication.

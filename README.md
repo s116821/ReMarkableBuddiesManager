@@ -30,7 +30,7 @@ its directory. Open **ReMarkableBuddies Manager** from the application menu.
 The package installs Chromium's sandbox helper with the ownership and permissions
 Electron expects. To read a tablet, set up the protected profile and launch
 Manager with the environment described in the [wired observation guide](docs/wired-observation.md).
-Use `/opt/ReMarkableBuddiesManager/ReMarkableBuddiesManager` as the executable.
+Use `/usr/bin/remarkable-buddies-manager` as the executable.
 
 ## Develop
 
