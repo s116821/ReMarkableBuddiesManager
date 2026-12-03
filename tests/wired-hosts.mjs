@@ -22,6 +22,10 @@ async function isolate(context, localOrigin) {
   });
 }
 async function verify(page, expected) {
+  const connection = page.locator('section[aria-labelledby="connection-title"]');
+  await connection.getByRole('heading', { name: 'Tablet not checked', exact: true }).waitFor();
+  assert.equal(await connection.getByRole('link', { name: /Connection setup guide/ }).count(), 0);
+  assert.equal(await connection.getByRole('alert').count(), 0);
   await page.getByRole('button', { name: 'Read tablet state' }).click();
   if (expected === 'observed') {
     await page.getByTestId('tablet-model').filter({ hasText: 'reMarkable 1.0' }).waitFor();
@@ -38,7 +42,11 @@ async function verify(page, expected) {
     assert.equal(await page.getByRole('button', { name: 'Read tablet state' }).evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(34, 77, 64)');
   }
   const disconnect=page.getByRole('button', { name: 'Disconnect', exact: true });
-  if(expected==='observed'){await disconnect.click();await page.getByRole('heading', { name: 'Disconnected', exact: true }).waitFor();}
+  if(expected==='observed'){
+    await disconnect.click();
+    await connection.getByRole('heading', { name: 'Disconnected', exact: true }).waitFor();
+    assert.equal(await connection.getByRole('alert').count(), 0);
+  }
   else assert.equal(await disconnect.isDisabled(),true,'No active connection is available to disconnect');
   assert.equal(await page.getByTestId('tablet-model').count(), 0);
   assert.equal(await page.evaluate(() => typeof window.require), 'undefined');

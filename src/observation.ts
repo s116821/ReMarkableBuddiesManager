@@ -7,9 +7,14 @@ export interface TabletObservation {
 export type ObservationStatus = 'unconfigured' | 'unsupported-host' | 'disconnected' | 'untrusted' | 'authentication-required' |
   'timeout' | 'cancelled' | 'cable-lost' | 'observation-unavailable' | 'observed';
 export interface ObservationResult { contract_version: 1; status: ObservationStatus; observation: TabletObservation | null }
-export interface ObservationAdapter { observe(): Promise<ObservationResult>; cancel(): Promise<ObservationResult> }
-export interface ConnectionState { status: ObservationStatus | 'checking' | 'device-changed'; observation: TabletObservation | null; checkedAt: string | null }
+export interface ObservationAdapter {
+  readonly canRequestWiredRead?: boolean;
+  observe(): Promise<ObservationResult>;
+  cancel(): Promise<ObservationResult>;
+}
+export interface ConnectionState { status: ObservationStatus | 'unchecked' | 'checking' | 'device-changed'; observation: TabletObservation | null; checkedAt: string | null }
 export const CONNECTION_LABELS: Record<ConnectionState['status'], string> = {
+  unchecked: 'Tablet not checked',
   unconfigured: 'Not configured', 'unsupported-host': 'Host transport unavailable', disconnected: 'Wired tablet unavailable',
   untrusted: 'Tablet trust required', 'authentication-required': 'Authentication required', timeout: 'Tablet read timed out',
   cancelled: 'Disconnected', 'cable-lost': 'Cable or route changed', 'observation-unavailable': 'Tablet state unavailable',
@@ -17,7 +22,7 @@ export const CONNECTION_LABELS: Record<ConnectionState['status'], string> = {
 };
 
 export class ConnectionController {
-  state: ConnectionState = { status: 'unconfigured', observation: null, checkedAt: null };
+  state: ConnectionState;
   private generation = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private identity: string | null = null;
@@ -28,6 +33,7 @@ export class ConnectionController {
   private changed: (state: ConnectionState) => void;
   private pollMs: number;
   constructor(adapter: ObservationAdapter, changed: (state: ConnectionState) => void, pollMs = 4000) {
+    this.state = { status: adapter.canRequestWiredRead === false ? 'unconfigured' : 'unchecked', observation: null, checkedAt: null };
     this.adapter = adapter; this.changed = changed; this.pollMs = pollMs;
   }
   private update(state: ConnectionState) { this.state = state; this.changed(state); }
