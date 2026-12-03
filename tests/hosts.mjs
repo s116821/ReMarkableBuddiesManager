@@ -178,8 +178,8 @@ async function verifyStyles(page, host) {
   await page.keyboard.press('Tab'); // read tablet state
   await verifyFocus(page.getByRole('button', { name: 'Read tablet state' }));
   assert.equal(await page.getByRole('button', { name: 'Disconnect', exact: true }).isDisabled(), true);
-  await page.keyboard.press('Tab'); // connection setup guide
-  await page.keyboard.press('Tab'); // refresh
+  assert.equal(await page.getByRole('link', { name: /Connection setup guide/ }).count(), 0);
+  await page.keyboard.press('Tab'); // refresh is next on an unchecked host
   assert.equal(await refresh.evaluate(el => el === document.activeElement), true);
   await verifyFocus(refresh);
   await page.keyboard.press('Tab');

@@ -37,7 +37,10 @@ async function verify(page, expected) {
     assert.match(await installed.textContent(), /Signature and executable ownership unverified/);
     assert.equal(await installed.getByRole('alert').textContent(), 'Firmware mismatch. The package requires 3.27.0.172. The tablet reports 3.28.0.172.');
     assert.equal(await page.getByRole('button', { name: 'Install unavailable' }).isDisabled(), true);
-  } else await page.getByRole('heading', { name: expected === 'unconfigured' ? 'Not configured' : 'Host transport unavailable' }).waitFor();
+  } else {
+    await page.getByRole('heading', { name: expected === 'unconfigured' ? 'Not configured' : 'Host transport unavailable' }).waitFor();
+    if (expected === 'unconfigured') await connection.getByRole('link', { name: /Connection setup guide/ }).waitFor();
+  }
   for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 1000 });
     await page.mouse.move(0, 0);
