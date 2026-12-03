@@ -289,6 +289,7 @@ function browserCapacitiesBridge() {
 }
 export function currentHost(): ManagerHost {
   return window.managerHost ?? Object.freeze({
+    canRequestWiredRead: isLoopbackHelper(),
     tabletDriveSetup: async (request: TabletDriveSetupRequest) => {
       if (!isLoopbackHelper()) throw Error('Tablet Drive helper unavailable');
       const read = legacyBridge<TabletDriveSetupRequest, unknown>('/manager-tablet-drive', 'Tablet Drive', 8192,

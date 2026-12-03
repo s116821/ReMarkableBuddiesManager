@@ -11,13 +11,15 @@
 <section class="my-6 flex flex-wrap items-center gap-6 rounded-xl border border-divider bg-green-50 p-6" aria-labelledby="connection-title">
     <div class="hidden sm:grid h-24 w-18 shrink-0 place-items-center rounded border-2 border-l-8 border-boundary bg-paper font-serif text-muted" aria-hidden="true"><span>rM</span></div>
     <div class="min-w-0 flex-1" aria-live="polite"><p class="ui-eyebrow">TABLET CONNECTION</p><h2 id="connection-title">{{ connectionLabels[connection().status] }}</h2>
-      <p>Connect by USB to inspect your tablet.</p>
+      @if (connection().status === 'unchecked') { <p>Read the tablet’s model, firmware and Buddy service over USB.</p> }
       <div class="mt-3 flex flex-wrap gap-3">
         <button class="ui-button ui-button-primary" type="button" (click)="connectTablet()" [disabled]="connection().status === 'checking' || firstConfiguration().busy">Read tablet state</button>
         <button class="ui-button ui-button-secondary" type="button" (click)="disconnectTablet()" [disabled]="!connection().observation && connection().status !== 'checking'">Disconnect</button>
       </div>
       @if (connection().status === 'unconfigured') { <p class="mt-3 text-sm text-muted">Set up the connection on this computer first. Browser users open Manager through its local helper. <a href="https://github.com/s116821/RemarkableBuddiesDocs" target="_blank" rel="noopener noreferrer">Connection setup guide ↗</a></p> }
-      @if (connection().status !== 'unconfigured' && connection().status !== 'checking' && connection().status !== 'observed') { <p class="ui-error mt-3" role="alert">No current tablet observation. Check the USB cable, host setup and tablet trust, then explicitly read again.</p> }
+      @else if (!['unchecked', 'checking', 'observed', 'cancelled'].includes(connection().status)) {
+        <p class="ui-error mt-3" role="alert">No current tablet observation. Check the USB cable, host setup and tablet trust, then explicitly read again.</p>
+      }
       @if (connection().observation; as tablet) {
         <dl class="mt-3 grid gap-3 sm:grid-cols-2">
           <div><dt class="ui-eyebrow">Observed model</dt><dd class="break-words" data-testid="tablet-model">{{ tablet.model ?? 'Unknown' }}</dd></div>
@@ -26,7 +28,7 @@
           <div><dt class="ui-eyebrow">Buddy service</dt><dd>{{ tablet.service.LoadState ?? 'Unknown' }} / {{ tablet.service.ActiveState ?? 'Unknown' }}</dd></div>
         </dl>
         @if (tablet.firmware_conflict) { <p class="ui-warning" role="alert">Firmware files disagree; compatibility is unknown.</p> }
-        <p class="break-words text-sm text-muted">Observed at {{ connection().checkedAt }}. Compatibility, installed version and provenance remain unverified.</p>
+        <p class="break-words text-sm text-muted">Observed at {{ connection().checkedAt }}.</p>
       }
     </div>
 
@@ -45,7 +47,28 @@
     @if (release().preference === 'community') { <p class="ui-warning">Your saved Community preference is retained, but that source is unavailable. Choose Official stable to change it.</p> }
     @if (release().persistenceError) { <p role="alert" class="ui-error">Source preference storage is unavailable. Changes may not survive a restart.</p> }
     <dl class="my-5 grid gap-4 sm:grid-cols-2">
-      <div><dt class="ui-eyebrow">Installed Buddy</dt><dd class="mt-1" data-testid="installed-version">{{ connection().observation ? 'Unknown — installed provenance not verified' : 'Unknown — tablet not connected' }}</dd></div>
+      <div>
+        <dt class="ui-eyebrow">Installed Buddy</dt>
+        <dd class="mt-1" data-testid="installed-version">
+          @if (connection().observation; as tablet) {
+            @if (tablet.installed_version) {
+              {{ tablet.installed_version }} — recorded by Vellum
+              <p class="text-sm text-muted">Signature and executable ownership unverified.</p>
+              @if (tablet.installed_firmware; as required) {
+                @if (tablet.firmware && !tablet.firmware_conflict && tablet.firmware !== required) {
+                  <p class="ui-warning" role="alert">Firmware mismatch. The package requires {{ required }}. The tablet reports {{ tablet.firmware }}.</p>
+                } @else {
+                  <p class="text-sm text-muted">Package firmware requirement {{ required }}.</p>
+                }
+              }
+            } @else {
+              <ng-container>Unknown — installed provenance not verified</ng-container>
+            }
+          } @else {
+            <ng-container>Unknown — tablet not connected</ng-container>
+          }
+        </dd>
+      </div>
       <div><dt class="ui-eyebrow">Official stable candidate</dt><dd class="mt-1" data-testid="official-version">{{ release().candidate?.tag ?? (release().status === 'missing' ? 'No published stable release' : 'Not checked') }}</dd></div>
 
     </dl>

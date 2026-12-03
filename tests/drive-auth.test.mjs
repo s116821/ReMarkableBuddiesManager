@@ -59,7 +59,7 @@ async function fixture(t, options = {}) {
   if (process.platform === 'win32') {
     let saved = null, digest = null;
     store = { client: () => ({ value: config, digest: 'fixture-client' }), grant: () => ({ value: saved, digest }),
-      save: (value, clientDigest, previous) => { assert.equal(clientDigest, 'fixture-client'); assert.equal(previous, digest); saved = value; digest = createHash('sha256').update(JSON.stringify(value)).digest('hex'); return { committed: true, digest }; },
+      save: (value, clientDigest, previous) => { assert.equal(clientDigest, store.client().digest); assert.equal(previous, digest); saved = value; digest = createHash('sha256').update(JSON.stringify(value)).digest('hex'); return { committed: true, digest }; },
       disconnect: (_, expected) => { assert.equal(expected, digest); saved = null; digest = null; return { committed: true, digest }; } };
   } else store = new DriveStore({ root, python });
   const auth = new DriveAuth({ store, endpoints: Object.fromEntries(['authorization', 'token', 'tokenInfo', 'revoke', 'about'].map((key, i) => [key, origin + ['/authorize', '/token', '/tokeninfo', '/revoke', '/about'][i]])), ...options });
@@ -212,6 +212,32 @@ test('actual maintained PKCE/token/scope/about flow commits guarded host grant; 
   const saved = f.store.grant(); assert.equal(saved.value.tokens.refresh_token, secret);
   assert.deepEqual(f.state.requests.map(r => r.path), ['/token', '/tokeninfo', '/about']);
   const restarted = new DriveAuth({ store: f.store }); assert.equal(restarted.status().status, 'cached'); restarted.dispose();
+});
+test('changing the desktop registration under the same client ID requires a fresh connection check', async t => {
+  const f = await fixture(t);
+  await f.signIn();
+  const connected = f.auth.status();
+  const savedGrant = f.store.grant().digest;
+  const requestCount = f.state.requests.length;
+  const replacement = { ...config, clientSecret: 'replacement-fixture-secret' };
+  if (process.platform === 'win32') {
+    f.store.client = () => ({ value: replacement, digest: 'replacement-fixture-client' });
+  } else {
+    await writeFile(path.join(f.root, 'client.json'), JSON.stringify(replacement), { mode: 0o600 });
+  }
+
+  const cached = f.auth.status();
+  assert.equal(cached.status, 'cached');
+  assert.equal(cached.checkedAt, connected.checkedAt);
+  assert.deepEqual(cached.account, connected.account);
+  assert.notEqual(cached.authorizationId, connected.authorizationId);
+  assert.equal(f.store.grant().digest, savedGrant);
+  assert.equal(f.state.requests.length, requestCount);
+
+  const checked = await f.auth.check();
+  assert.equal(checked.status, 'connected');
+  assert.deepEqual(f.auth.status(), checked);
+  assert.deepEqual(f.state.requests.slice(requestCount).map(r => r.path), ['/tokeninfo', '/about']);
 });
 test('callback state, duplicate state, wrong path, and denial do not call token API or replace a prior grant', async t => {
   const f = await fixture(t); await f.signIn(); const original = f.store.grant().digest; f.state.requests.length = 0;

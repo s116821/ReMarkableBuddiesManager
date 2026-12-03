@@ -9,6 +9,7 @@ import wired_observer as shared
 
 MAX_IO = 131072
 COMMAND_PREFIX = '/usr/bin/env -i HOME=/home/root PATH=/opt/bin:/usr/bin:/bin REMARKABLE_BUDDIES_CONFIG=/home/root/.config/remarkable-buddies/config.json'
+WRITE_CAPABILITY = 'REMARKABLE_BUDDIES_PERSONALIZATION_NEXT_REQUEST=1'
 OPERATIONS = {'inspect', 'set', 'disable', 'clear'}
 STANDALONE = '/opt/bin/reader-buddy'
 RESIDENT = '/home/root/.local/lib/remarkable-buddies/reader-buddy'
@@ -110,12 +111,15 @@ def execute(transport, v, progress):
     if len(raw) > MAX_IO:
         raise ValueError('invalid request')
     executable = select_executable(transport, before['service']['LoadState'])
+    prefix = COMMAND_PREFIX
+    if operation != 'inspect':
+        prefix += f' {WRITE_CAPABILITY}'
     channel = transport.open_session(timeout=2)
     try:
         channel.settimeout(2)
         # Dispatch might reach the peer even if exec_command fails to acknowledge.
         progress['dispatched'] = True
-        channel.exec_command(f'{COMMAND_PREFIX} {executable} --personalization-operation {operation}')
+        channel.exec_command(f'{prefix} {executable} --personalization-operation {operation}')
         if operation != 'inspect':
             channel.sendall(raw)
         channel.shutdown_write()
