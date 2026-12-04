@@ -11,6 +11,7 @@ from artifacts import Release, git, sha256
 from admission import validate_range, validate
 from verify_release import observe, observe_assets, retained
 from build import NAMES
+from debian import ARCHIVE_NAME
 
 class AdmissionAndAssets(unittest.TestCase):
     def test_squash_merge_identity_and_direct_push_refusal(self):
@@ -56,13 +57,18 @@ class AdmissionAndAssets(unittest.TestCase):
     def test_partial_bytes_checked_and_only_missing_files_selected(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
             root = Path(temp)
-            packages = root / "packages"; packages.mkdir()
+            distribution = root / "manager-candidate"
+            packages = distribution / "packages"
+            packages.mkdir(parents=True)
             candidate = Release("v0.4.1", "a" * 40)
             for name in NAMES:
                 (packages / name).write_bytes(("owned " + name).encode())
             manifest = dict(tag=candidate.tag, sha=candidate.sha, version="0.4.1",
                             packages={name: sha256(packages / name) for name in NAMES})
             (packages / "provenance.json").write_text(json.dumps(manifest))
+            installer = distribution / ARCHIVE_NAME
+            installer.write_bytes(b"Debian fixture")
+            installer_hash = sha256(installer)
             # This control targets retained-byte selection. Actual ZIP/ELF consumers
             # run separately against real built artifacts in the integration job.
             observation = {"id": 55, "tag_name": candidate.tag, "draft": True, "assets": [
@@ -72,22 +78,37 @@ class AdmissionAndAssets(unittest.TestCase):
                 calls.append(asset)
                 self.assertEqual(digest, sha256(packages / NAMES[0]))
             original_inputs = root / "original-build-inputs"
-            with patch("verify_release.verify_packages", return_value=manifest) as verify, patch("verify_release.Path") as path_class:
+            with patch("build.verify_packages", return_value=manifest) as verify, patch("verify_release.Path") as path_class:
                 # Keep the optional notes file in the owned temporary directory.
                 path_class.return_value = root / "notes"
                 with contextlib.redirect_stdout(io.StringIO()):
-                    retained(packages, candidate, observation, "fixture/owned", "not-a-credential",
-                             root / "missing", downloader=download, oracle_root=original_inputs)
-                verify.assert_called_once_with(packages, candidate, oracle_root=original_inputs)
+                    retained(distribution, candidate, observation, "fixture/owned", "not-a-credential",
+                             root / "missing", installer_hash, downloader=download, oracle_root=original_inputs)
+                verify.assert_called_once_with(packages, candidate, oracle_root=original_inputs, repo=None)
             self.assertEqual(calls, [90])
             self.assertEqual({p.name for p in (root / "missing").iterdir()},
-                             set(NAMES[1:]) | {"provenance.json"})
+                             set(NAMES[1:]) | {"provenance.json", ARCHIVE_NAME})
+            self.assertEqual((root / "missing" / ARCHIVE_NAME).read_bytes(), installer.read_bytes())
             self.assertEqual((packages / NAMES[0]).read_bytes(), ("owned " + NAMES[0]).encode())
+            # Completing the draft must verify the remote installer and retain the portable marker.
+            files = [*(packages / name for name in NAMES), packages / "provenance.json", installer]
+            observation["assets"] = [
+                {"id": i, "name": path.name, "size": path.stat().st_size} for i, path in enumerate(files, 90)
+            ]
+            checked = []
+            with patch("build.verify_packages", return_value=manifest), patch("verify_release.Path", return_value=root / "notes"):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    retained(distribution, candidate, observation, "fixture/owned", "not-a-credential",
+                             root / "unused", installer_hash, require_complete=True,
+                             downloader=lambda repo, asset, size, digest, token: checked.append((asset, digest)))
+            self.assertEqual(checked, [(i, sha256(path)) for i, path in enumerate(files, 90)])
+            marker = (root / "notes").read_text().split("<!-- manager-complete:", 1)[1].split(" -->", 1)[0]
+            self.assertEqual(json.loads(marker), dict(manifest, provenance_sha256=sha256(packages / "provenance.json")))
             def corrupt(*_args):
                 raise ValueError("retained bytes differ")
-            with patch("verify_release.verify_packages", return_value=manifest), self.assertRaises(ValueError):
-                retained(packages, candidate, observation, "fixture/owned", "not-a-credential",
-                         root / "not-created", downloader=corrupt)
+            with patch("build.verify_packages", return_value=manifest), self.assertRaises(ValueError):
+                retained(distribution, candidate, observation, "fixture/owned", "not-a-credential",
+                         root / "not-created", installer_hash, downloader=corrupt)
             self.assertFalse((root / "not-created").exists())
 
 if __name__ == "__main__":

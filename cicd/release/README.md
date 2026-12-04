@@ -29,9 +29,13 @@ changes retain metadata checks without compilation or publication.
 | admission.py | Refuse ambiguous/nonforward main ranges and require the exact canonical merged main PR. |
 | freeze.py, semantic_source.py | Bind the maintained tool's candidate to clean exact source and eligible scoped subject; reject premature 1.0. No custom version calculation. |
 | build.py, artifacts.py | Assemble fixed browser/Windows/Linux ZIPs with Linux executable modes and embedded build identity; verify exact inventory/provenance/digests. No command orchestration. |
+| package-debian.mjs, debian.py | Package the staged Electron app as a separate `manager-linux-x64.deb` with the pinned `electron-installer-debian` build dependency. Linux integration checks the retained installer identity, launcher and sandbox helper permissions. |
 | verify_release.py | Verify the same release ID, retained remote bytes and only-missing inventory around maintained publisher Actions. |
 
-The pipeline passes immutable artifact IDs to integration and publication.
+The pipeline passes the same immutable artifact ID and installer SHA-256 to
+integration and publication. The portable manifest and completion marker cover
+the three ZIPs. The publisher also checks the separate installer's remote bytes
+against its build digest.
 Integration stages and exercises those bytes without rebuilding. Candidate build
 metadata embeds the frozen tag/source before tag creation; it is not publication
 trust. Final annotated remote tag/source and complete verified release establish

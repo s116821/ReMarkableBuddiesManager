@@ -8,6 +8,7 @@ export const MANAGER_PACKAGE_NAMES = Object.freeze(['manager-browser.zip', 'mana
 const profile = (repository, packages, marker, manager = false) => Object.freeze({ repository, packages, marker, manager, api: `https://api.github.com/repos/${repository}`, names: Object.freeze([...packages, 'provenance.json']) });
 const BUDDY = profile('s116821/ReMarkableBuddies', PACKAGE_NAMES, 'reader-buddy-complete');
 const MANAGER = profile('s116821/ReMarkableBuddiesManager', MANAGER_PACKAGE_NAMES, 'manager-complete', true);
+const UBUNTU_INSTALLER = 'manager-linux-x64.deb';
 const SHA = /^[a-f0-9]{40}$/;
 const HASH = /^[a-f0-9]{64}$/;
 const HOSTS = new Set(['api.github.com', 'github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com']);
@@ -106,20 +107,33 @@ async function publication(profile, fetcher, tag, signal) {
   if (annotation.sha !== ref.object.sha || annotation.tag !== tag || annotation.object?.type !== 'commit' || !SHA.test(annotation.object.sha)) fail('invalid-tag');
   const sha = annotation.object.sha;
   const release = await json(profile, fetcher, `releases/tags/${tag}`, signal);
-  if (!positive(release.id) || release.tag_name !== tag || release.draft !== false || release.prerelease !== false || typeof release.published_at !== 'string' || !Number.isFinite(Date.parse(release.published_at)) || release.html_url !== `https://github.com/${profile.repository}/releases/tag/${tag}` || !Array.isArray(release.assets) || release.assets.length !== profile.names.length) fail('invalid-release');
+  if (!positive(release.id) || release.tag_name !== tag || release.draft !== false || release.prerelease !== false || typeof release.published_at !== 'string' || !Number.isFinite(Date.parse(release.published_at)) || release.html_url !== `https://github.com/${profile.repository}/releases/tag/${tag}` || !Array.isArray(release.assets)) fail('invalid-release');
+  const hasInstaller = profile.manager && release.assets.some(asset => asset?.name === UBUNTU_INSTALLER);
+  const names = hasInstaller ? [...profile.names, UBUNTU_INSTALLER] : profile.names;
+  if (release.assets.length !== names.length) fail('invalid-release');
   const record = completion(profile, release.body);
   if (!exact(record, ['tag', 'sha', 'version', 'packages', 'provenance_sha256']) || record.tag !== tag || record.sha !== sha || record.version !== tag.slice(1) || !exact(record.packages, profile.packages) || !Object.values(record.packages).every(v => typeof v === 'string' && HASH.test(v)) || typeof record.provenance_sha256 !== 'string' || !HASH.test(record.provenance_sha256)) fail('invalid-completion');
   const assets = []; const ids = new Set();
-  for (const name of profile.names) {
-    const matches = release.assets.filter(a => a.name === name);
+  let installer = null;
+  for (const name of names) {
+    const matches = release.assets.filter(a => a?.name === name);
     if (matches.length !== 1) fail('invalid-assets');
     const a = matches[0];
-    const expected = name === 'provenance.json' ? record.provenance_sha256 : record.packages[name];
-    if (!positive(a.id) || ids.has(a.id) || a.state !== 'uploaded' || !positive(a.size) || a.size > (name === 'provenance.json' ? 64 * 1024 : 512 * 1024 * 1024) || a.digest !== `sha256:${expected}` || a.browser_download_url !== `https://github.com/${profile.repository}/releases/download/${tag}/${name}` || a.url !== `${profile.api}/releases/assets/${a.id}`) fail('invalid-assets');
-    ids.add(a.id); assets.push({ id: a.id, name, size: a.size, sha256: expected });
+    if (!positive(a.id) || ids.has(a.id) || a.state !== 'uploaded' || !positive(a.size) || a.size > (name === 'provenance.json' ? 64 * 1024 : 512 * 1024 * 1024) || a.browser_download_url !== `https://github.com/${profile.repository}/releases/download/${tag}/${name}` || a.url !== `${profile.api}/releases/assets/${a.id}`) fail('invalid-assets');
+    if (typeof a.digest !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(a.digest)) fail('invalid-assets');
+    ids.add(a.id);
+    const asset = { id: a.id, name, size: a.size, sha256: a.digest.slice(7) };
+    if (name === UBUNTU_INSTALLER) {
+      // Compare the installer across observations without downloading it or issuing a receipt for it.
+      installer = asset;
+    } else {
+      const expected = name === 'provenance.json' ? record.provenance_sha256 : record.packages[name];
+      if (asset.sha256 !== expected) fail('invalid-assets');
+      assets.push(asset);
+    }
   }
   if (assets.reduce((sum, a) => sum + a.size, 0) > 768 * 1024 * 1024) fail('aggregate-limit');
-  return { tag, sha, version: tag.slice(1), tagObject: annotation.sha, releaseId: release.id, publishedAt: release.published_at, assets, record };
+  return { tag, sha, version: tag.slice(1), tagObject: annotation.sha, releaseId: release.id, publishedAt: release.published_at, assets, record, installer };
 }
 
 async function sameDirectory(directory, initial) {
