@@ -37,12 +37,14 @@ def verify_debian(installer: Path, build_info: Path, version: str) -> None:
     required = {f"{app}/{APP_NAME}": 0o755, sandbox: 0o4755,
                 identity: 0o644, launcher: 0o644, binary_link: 0o777}
     # The installer must ship the same working backup command, source pin and notices as the verified Linux ZIP.
+    host_dirs = ("resources/host/buddy-oracle", "resources/host/third-party/buddy-oracle")
+    host_prefixes = tuple(directory + "/" for directory in host_dirs)
     host_digests = {}
     with zipfile.ZipFile(installer.parent / "packages/manager-linux-x64.zip") as portable:
         for item in portable.infolist():
             member = item.filename
             if (member == "resources/host/buddy-oracle-source.json"
-                    or member.startswith(("resources/host/buddy-oracle/", "resources/host/third-party/buddy-oracle/"))):
+                    or member.startswith(host_prefixes)):
                 name = f"{app}/{member}"
                 required[name] = (item.external_attr >> 16) & 0o7777
                 with portable.open(item) as data:
@@ -61,6 +63,9 @@ def verify_debian(installer: Path, build_info: Path, version: str) -> None:
                 if (entry.uid, entry.gid) != (0, 0) or entry.mode & forbidden_mode:
                     raise ValueError(f"Unexpected Debian package ownership or permissions: {entry.name}")
                 if entry.name not in required:
+                    member = entry.name.removeprefix(app + "/")
+                    if not entry.isdir() and (member in host_dirs or member.startswith(host_prefixes)):
+                        raise ValueError("Unexpected Debian host command or notice")
                     continue
                 if entry.name in seen or not entry.isfile() or entry.mode != required[entry.name]:
                     raise ValueError(f"Unexpected Debian package file type or permissions: {entry.name}")

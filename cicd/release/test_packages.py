@@ -155,7 +155,22 @@ class PackageControls(unittest.TestCase):
             self.assertEqual(verify_packages(packages, candidate, oracle_root=retained, repo=root), verified)
             # Execute the actual standard Linux extractor on the generated CI ZIP.
             if real_installer:
-                verify_debian(distribution / ARCHIVE_NAME, root / "electron/build-info.json", candidate.tag[1:])
+                build_info = root / "electron/build-info.json"
+                verify_debian(distribution / ARCHIVE_NAME, build_info, candidate.tag[1:])
+                # A notice present only in the installed payload must fail readback.
+                mismatch = root / "mismatch"
+                (mismatch / "packages").mkdir(parents=True)
+                shutil.copyfile(distribution / ARCHIVE_NAME, mismatch / ARCHIVE_NAME)
+                linux_zip = "manager-linux-x64.zip"
+                with (
+                    zipfile.ZipFile(packages / linux_zip) as original,
+                    zipfile.ZipFile(mismatch / "packages" / linux_zip, "w") as altered,
+                ):
+                    for item in original.infolist():
+                        if item.filename != notice_root + "BUDDY-LICENSE":
+                            altered.writestr(item, original.read(item))
+                with self.assertRaisesRegex(ValueError, "Unexpected Debian host"):
+                    verify_debian(mismatch / ARCHIVE_NAME, build_info, candidate.tag[1:])
             if os.name != "nt":
                 # A fresh checkout has electron/, but neither generated parent chain.
                 checkout = root / "fresh-checkout"
