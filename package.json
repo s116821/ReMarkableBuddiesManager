@@ -81,5 +81,8 @@
     "tailwindcss": "4.3.3",
     "typescript": "6.0.3",
     "typescript-eslint": "8.70.1"
+  },
+  "optionalDependencies": {
+    "electron-installer-debian": "4.0.0"
   }
 }
