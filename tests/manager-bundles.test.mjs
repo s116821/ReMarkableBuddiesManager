@@ -69,6 +69,58 @@ test('actual Manager ZIP bytes and embedded identity verify without extraction o
   assert.equal(h.requests.length, 10);
 });
 
+function ubuntuInstaller() {
+  const name = 'manager-linux-x64.deb';
+  return { name, id: 5, size: 1024, state: 'uploaded', digest: 'sha256:' + 'a'.repeat(64),
+    url: `${API}/releases/assets/5`, browser_download_url: `https://github.com/${REPO}/releases/download/${TAG}/${name}` };
+}
+
+test('an Ubuntu installer can accompany verified portable Manager downloads', async t => {
+  const h = await setup(t);
+  h.assets.push(ubuntuInstaller());
+  const result = await h.run();
+  assert.equal(result.ok, true, result.code);
+  assert.deepEqual(result.receipt.assets.map(asset => asset.name).sort(), Object.keys(h.data).sort());
+  assert.deepEqual((await readdir(h.directory)).sort(), [...Object.keys(h.data), 'quarantine-receipt.json'].sort());
+  assert.ok(!h.requests.includes('/releases/assets/5'));
+});
+
+test('portable Manager downloads reject invalid additional release files', async t => {
+  for (const mutation of [
+    installer => { installer.name = 'other.deb'; },
+    installer => { installer.id = 1; installer.url = `${API}/releases/assets/1`; },
+    installer => { installer.state = 'open'; },
+    installer => { installer.digest = 'sha256:missing'; },
+    installer => { installer.browser_download_url = 'https://github.com/other/release'; },
+    (installer, assets) => { assets.push({ ...installer, id: 6 }); },
+    (installer, assets) => { assets.shift(); },
+  ]) {
+    const h = await setup(t);
+    const installer = ubuntuInstaller();
+    h.assets.push(installer);
+    mutation(installer, h.assets);
+    const result = await h.run();
+    assert.equal(result.ok, false);
+    assert.ok(['invalid-assets', 'invalid-release'].includes(result.code), result.code);
+    await assert.rejects(readdir(h.directory), { code: 'ENOENT' });
+  }
+});
+
+test('changed Ubuntu installer metadata prevents a portable completion receipt', async t => {
+  const h = await setup(t);
+  const installer = ubuntuInstaller();
+  let observations = 0;
+  h.assets.push({ toJSON() {
+    observations++;
+    return observations === 1 ? installer : { ...installer, digest: 'sha256:' + 'b'.repeat(64) };
+  } });
+  const result = await h.run();
+  assert.equal(result.code, 'publication-changed');
+  assert.equal(observations, 2);
+  assert.ok(!h.requests.includes('/releases/assets/5'));
+  await assert.rejects(readFile(join(h.directory, 'quarantine-receipt.json')), { code: 'ENOENT' });
+});
+
 for (const mode of ['wrong-version', 'wrong-source', 'official-number', 'unknown-field', 'duplicate-json', 'oversized-json', 'missing-build-info', 'central-bomb', 'entry-count-bomb', 'zip64-locator', 'path-traversal', 'duplicate-entry', 'symlink-entry', 'expanded-bomb', 'encrypted', 'bad-compression', 'truncated-archive', 'crc-tamper', 'eocd-comment']) {
   test(`authenticated actual ZIP ${mode} refuses completion`, async t => {
     const h = await setup(t, mode); const result = await h.run();
