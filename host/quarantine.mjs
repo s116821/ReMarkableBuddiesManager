@@ -2,9 +2,10 @@ import { createHash } from 'node:crypto';
 import { link, lstat, mkdir, open, realpath, readdir, unlink } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { verifyManagerBundles } from './manager-bundles.mjs';
+import portableFiles from './portable-release-files.json' with { type: 'json' };
 
-export const PACKAGE_NAMES = Object.freeze(['reader-buddy-armv7-unknown-linux-gnueabihf.tar.gz', 'reader-buddy-aarch64-unknown-linux-gnu.tar.gz']);
-export const MANAGER_PACKAGE_NAMES = Object.freeze(['manager-browser.zip', 'manager-win32-x64.zip', 'manager-linux-x64.zip']);
+export const PACKAGE_NAMES = Object.freeze(portableFiles.buddy);
+export const MANAGER_PACKAGE_NAMES = Object.freeze(portableFiles.manager);
 const profile = (repository, packages, marker, manager = false) => Object.freeze({ repository, packages, marker, manager, api: `https://api.github.com/repos/${repository}`, names: Object.freeze([...packages, 'provenance.json']) });
 const BUDDY = profile('s116821/ReMarkableBuddies', PACKAGE_NAMES, 'reader-buddy-complete');
 const MANAGER = profile('s116821/ReMarkableBuddiesManager', MANAGER_PACKAGE_NAMES, 'manager-complete', true);

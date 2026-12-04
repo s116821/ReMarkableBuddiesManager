@@ -85,7 +85,10 @@
       @if (release().retryAt) { <p class="text-sm">Checks pause until {{ release().retryAt }}. Refresh also honors this delay.</p> }
       @if (release().stale) { <p>Displayed candidate is from a previous successful check.</p> }
       @if (release().checkedAt) { <p class="text-xs text-muted">Last successful check: {{ release().checkedAt }}</p> }
-      @if (release().candidate && !release().candidate?.assetsPublished) { <p>Release assets are incomplete or unpublished.</p> }
+      @if (release().candidate; as candidate) {
+        @if (!candidate.assetsPublished) { <p>Release assets are incomplete or unpublished.</p> }
+        @else if (!release().stale && candidate.tabletInstallerListed === false) { <p>This release has no published Buddy tablet installer.</p> }
+      }
     </div>
     <div class="rounded-lg bg-stone-100 p-4">
       <p class="font-semibold" data-testid="eligible-version">Qualified available version: unavailable</p>
