@@ -41,10 +41,12 @@ export function decodeCandidate(value: unknown, stream: ReleaseStream = 'buddy')
     }
   }
   const required = stream === 'buddy' ? BUDDY_ASSETS : MANAGER_ASSETS;
+  const managerInventoryMatches = stream !== 'manager' || [...names].every(name =>
+    MANAGER_ASSETS.includes(name) || name === portableFiles.ubuntuInstaller);
   const candidate: Candidate = {
     tag: r.tag_name,
     publishedAt: r.published_at,
-    assetsPublished: names.size === r.assets.length && required.every(name => names.has(name)),
+    assetsPublished: names.size === r.assets.length && required.every(name => names.has(name)) && managerInventoryMatches,
   };
   if (stream === 'buddy') {
     const prefix = `remarkable-buddies-${r.tag_name.slice(1)}-r`;

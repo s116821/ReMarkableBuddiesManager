@@ -90,6 +90,10 @@ test('Manager stable identity is repository-specific and requires all expected p
   assert.throws(() => decodeCandidate(release(), 'manager'));
   for (const patch of [{ draft: true }, { prerelease: true }, { tag_name: 'v0.4.0-rc.1' }]) assert.throws(() => decodeCandidate({ ...own, ...patch }, 'manager'));
   assert.equal(decodeCandidate({ ...own, assets: own.assets.slice(1) }, 'manager').assetsPublished, false);
+  for (const [name, expected] of [['manager-linux-x64.deb', true], ['release-notes.txt', false]]) {
+    const extra = { ...own.assets[0], name, browser_download_url: own.assets[0].browser_download_url.replace(own.assets[0].name, name) };
+    assert.equal(decodeCandidate({ ...own, assets: [...own.assets, extra] }, 'manager').assetsPublished, expected);
+  }
   const bad = structuredClone(own); bad.assets[0].browser_download_url = 'https://other.invalid/file.zip';
   assert.equal(decodeCandidate(bad, 'manager').assetsPublished, false);
 });

@@ -87,7 +87,7 @@ async function verify(page, host, fixture) {
   fixture.buddyFiles.push('reader-buddy-armv7-unknown-linux-gnueabihf.tar.gz', 'reader-buddy-aarch64-unknown-linux-gnu.tar.gz');
   fixture.tag = 'v0.4.0'; await page.getByRole('button', { name: 'Refresh releases' }).click();
   await page.getByTestId('official-version').filter({ hasText: fixture.tag }).waitFor();
-  await page.getByText('This release has no published Buddy tablet installer.', { exact: true }).waitFor();
+  await page.getByText('No matching Buddy tablet installer is listed in this GitHub release.', { exact: true }).waitFor();
   assert.equal(await page.getByRole('button', { name: 'Install unavailable', exact: true }).isDisabled(), true);
   await page.evaluate(() => localStorage.setItem('remarkable-buddies-manager.release-source', 'community'));
   await page.reload();

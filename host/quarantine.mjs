@@ -9,7 +9,7 @@ export const MANAGER_PACKAGE_NAMES = Object.freeze(portableFiles.manager);
 const profile = (repository, packages, marker, manager = false) => Object.freeze({ repository, packages, marker, manager, api: `https://api.github.com/repos/${repository}`, names: Object.freeze([...packages, 'provenance.json']) });
 const BUDDY = profile('s116821/ReMarkableBuddies', PACKAGE_NAMES, 'reader-buddy-complete');
 const MANAGER = profile('s116821/ReMarkableBuddiesManager', MANAGER_PACKAGE_NAMES, 'manager-complete', true);
-const UBUNTU_INSTALLER = 'manager-linux-x64.deb';
+const UBUNTU_INSTALLER = portableFiles.ubuntuInstaller;
 const SHA = /^[a-f0-9]{40}$/;
 const HASH = /^[a-f0-9]{64}$/;
 const HOSTS = new Set(['api.github.com', 'github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com']);

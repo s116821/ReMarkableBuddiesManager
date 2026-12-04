@@ -87,7 +87,7 @@
       @if (release().checkedAt) { <p class="text-xs text-muted">Last successful check: {{ release().checkedAt }}</p> }
       @if (release().candidate; as candidate) {
         @if (!candidate.assetsPublished) { <p>Release assets are incomplete or unpublished.</p> }
-        @else if (!release().stale && candidate.tabletInstallerListed === false) { <p>This release has no published Buddy tablet installer.</p> }
+        @else if (!release().stale && candidate.tabletInstallerListed === false) { <p>No matching Buddy tablet installer is listed in this GitHub release.</p> }
       }
     </div>
     <div class="rounded-lg bg-stone-100 p-4">
@@ -111,7 +111,7 @@
       @if (managerRelease().stale) { <p>Displayed Manager candidate is from a previous successful check.</p> }
       @if (managerRelease().retryAt) { <p class="text-sm">Manager checks pause until {{ managerRelease().retryAt }}.</p> }
       @if (managerRelease().checkedAt) { <p class="text-xs text-muted">Last successful Manager check: {{ managerRelease().checkedAt }}</p> }
-      @if (managerRelease().candidate) { <p data-testid="manager-assets">{{ managerRelease().candidate?.assetsPublished ? 'Expected release files are published; packages are not yet verified.' : 'Expected Manager release files are incomplete or unpublished.' }}</p> }
+      @if (managerRelease().candidate) { <p data-testid="manager-assets">{{ managerRelease().candidate?.assetsPublished ? 'Expected release files are published; packages are not yet verified.' : 'The published files do not match the expected Manager release.' }}</p> }
     </div>
     @if (!officialBuild) { <p class="text-sm text-muted">Development build; the stable candidate is shown for reference, without inferring upgrade order.</p> }
     <div class="mt-4 rounded-lg bg-stone-100 p-4">

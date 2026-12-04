@@ -7,5 +7,6 @@
     "manager-browser.zip",
     "manager-win32-x64.zip",
     "manager-linux-x64.zip"
-  ]
+  ],
+  "ubuntuInstaller": "manager-linux-x64.deb"
 }
