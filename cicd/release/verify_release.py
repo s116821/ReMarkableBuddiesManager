@@ -9,7 +9,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from artifacts import Release, output, sha256
-from build import verify_packages
+from build import NAMES, verify_candidate
+from debian import ARCHIVE_NAME
+
+RELEASE_ASSET_COUNT = len(NAMES) + 2  # Portable provenance and the Ubuntu installer.
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *_args, **_kwargs):
@@ -56,12 +59,12 @@ def observe(data, expected_tag):
     if type(release.get("isDraft")) is not bool:
         raise ValueError("Invalid draft state")
     assets = release.get("releaseAssets")
-    if type(assets) is not dict or type(assets.get("totalCount")) is not int or not 0 <= assets["totalCount"] <= 4:
+    if type(assets) is not dict or type(assets.get("totalCount")) is not int or not 0 <= assets["totalCount"] <= RELEASE_ASSET_COUNT:
         raise ValueError("Unbounded release inventory")
     return release
 
 def observe_assets(data, expected_tag):
-    if type(data) is not dict or type(data.get("assets")) is not list or len(data["assets"]) > 4:
+    if type(data) is not dict or type(data.get("assets")) is not list or len(data["assets"]) > RELEASE_ASSET_COUNT:
         raise ValueError("Incomplete or oversized exact-ID REST observation")
     release = {"databaseId": data.get("id"), "tagName": data.get("tag_name"),
                "isDraft": data.get("draft"), "description": data.get("body"),
@@ -90,16 +93,23 @@ def merged_source(data, sha):
         and pr.get("mergeCommit", {}).get("oid") == sha for pr in prs):
         raise ValueError("Release requires exact merged main PR, including squash merges")
 
-def retained(directory, candidate, observation, repository, token, missing, require_complete=False, downloader=download_asset):
-    manifest = verify_packages(directory, candidate)
-    expected = dict(manifest["packages"], **{"provenance.json": sha256(directory / "provenance.json")})
+def retained(directory, candidate, observation, repository, token, missing, installer_sha256, require_complete=False, downloader=download_asset):
+    manifest = verify_candidate(directory, candidate, installer_sha256)
+    portable = directory / "packages"
+    provenance_hash = sha256(portable / "provenance.json")
+    expected = {name: (portable / name, digest) for name, digest in manifest["packages"].items()}
+    expected["provenance.json"] = (portable / "provenance.json", provenance_hash)
+    expected[ARCHIVE_NAME] = (directory / ARCHIVE_NAME, installer_sha256)
     release = observe_assets(observation, candidate.tag)
     present = set()
     for asset in release["releaseAssets"]["nodes"]:
         name = asset["name"]
-        if name not in expected or asset["size"] != (directory / name).stat().st_size:
+        if name not in expected:
             raise ValueError("Unexpected retained release asset")
-        downloader(repository, asset["databaseId"], asset["size"], expected[name], token)
+        path, digest = expected[name]
+        if asset["size"] != path.stat().st_size:
+            raise ValueError("Unexpected retained release asset size")
+        downloader(repository, asset["databaseId"], asset["size"], digest, token)
         present.add(name)
     absent = set(expected) - present
     if require_complete and absent or not release["isDraft"] and absent:
@@ -109,9 +119,9 @@ def retained(directory, candidate, observation, repository, token, missing, requ
         missing.mkdir(parents=True, exist_ok=False)
         for name in sorted(absent):
             destination = missing / name
-            shutil.copyfile(directory / name, destination)
+            shutil.copyfile(expected[name][0], destination)
             files.append(destination.resolve().as_posix())
-    record = dict(manifest, provenance_sha256=expected["provenance.json"])
+    record = dict(manifest, provenance_sha256=provenance_hash)
     marker = "manager" if any(name.startswith("manager-") for name in manifest["packages"]) else "reader-buddy"
     notes = f"{candidate.tag}\n\nSource: {candidate.sha}\n\n<!-- {marker}-complete:{json.dumps(record, separators=(',', ':'))} -->"
     if not release["isDraft"] and release.get("description") != notes:
@@ -125,7 +135,8 @@ if __name__ == "__main__":
     parser.add_argument("mode", choices=("merged", "lookup", "retained"))
     parser.add_argument("--tag", required=True)
     parser.add_argument("--sha", required=True)
-    parser.add_argument("--packages", type=Path, default=Path("packages"))
+    parser.add_argument("--candidate-dir", type=Path, default=Path("manager-candidate"))
+    parser.add_argument("--installer-sha256")
     parser.add_argument("--missing", type=Path, default=Path("missing-packages"))
     parser.add_argument("--complete", action="store_true")
     parser.add_argument("--release-id", type=int)
@@ -144,5 +155,5 @@ if __name__ == "__main__":
         repository = os.environ["GITHUB_REPOSITORY"]
         if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
             raise ValueError("Malformed repository")
-        retained(args.packages, candidate, data, repository, os.environ["GITHUB_TOKEN"],
-                 args.missing, args.complete)
+        retained(args.candidate_dir, candidate, data, repository, os.environ["GITHUB_TOKEN"],
+                 args.missing, args.installer_sha256, args.complete)
