@@ -309,6 +309,8 @@ def observe_zip(path, expected, expected_digest, expected_source, provenance_dig
                 expanded += entry.file_size
                 if expanded > 2 * 1024 * 1024 * 1024:
                     refuse()
+            if path.name == "manager-linux-x64.zip" and "manager-linux-x64.deb" in names:
+                refuse()
             if "build-info.json" not in names:
                 refuse()
             _, value = member_json(archive, "build-info.json")

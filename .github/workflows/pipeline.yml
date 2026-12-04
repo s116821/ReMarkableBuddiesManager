@@ -22,6 +22,7 @@ jobs:
       tag: ${{ steps.freeze.outputs.tag }}
       sha: ${{ steps.freeze.outputs.sha }}
       artifact_id: ${{ steps.artifacts.outputs.artifact-id }}
+      installer_sha256: ${{ steps.assemble.outputs.installer_sha256 }}
       development_artifact_id: ${{ steps.development.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -448,7 +449,8 @@ jobs:
           MANAGER_PACKAGE_PLATFORM=win32 npm run package
           MANAGER_PACKAGE_PLATFORM=linux npm run package
       - name: Assemble fixed release inventory
-        run: python cicd/release/build.py assemble --tag "$TAG" --sha "$SHA" --output "$RUNNER_TEMP/packages" --oracle-root "$ORACLE_ROOT"
+        id: assemble
+        run: python cicd/release/build.py assemble --tag "$TAG" --sha "$SHA" --output "$RUNNER_TEMP/manager-candidate" --oracle-root "$ORACLE_ROOT"
         env:
           TAG: ${{ steps.freeze.outputs.tag }}
           SHA: ${{ steps.freeze.outputs.sha }}
@@ -483,7 +485,7 @@ jobs:
         id: artifacts
         with:
           name: candidate-${{ inputs.source_sha }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/packages/*
+          path: ${{ runner.temp }}/manager-candidate/
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -511,6 +513,7 @@ jobs:
     env:
       TAG: ${{ needs.build.outputs.tag }}
       SHA: ${{ needs.build.outputs.sha }}
+      INSTALLER_SHA256: ${{ needs.build.outputs.installer_sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -527,7 +530,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.build.outputs.artifact_id }}
-          path: ${{ runner.temp }}/packages
+          path: ${{ runner.temp }}/manager-candidate
           merge-multiple: true
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -631,20 +634,23 @@ jobs:
               output.write('ORACLE_ROOT=' + str(root) + '\n')
           PY
       - shell: bash
-        run: python cicd/release/build.py verify --tag "$TAG" --sha "$SHA" --output "$RUNNER_TEMP/packages" --oracle-root "$ORACLE_ROOT"
+        run: python cicd/release/build.py verify --tag "$TAG" --sha "$SHA" --output "$RUNNER_TEMP/manager-candidate" --installer-sha256 "$INSTALLER_SHA256" --oracle-root "$ORACLE_ROOT"
       - name: Extract verified Linux artifacts without rebuilding
         if: runner.os == 'Linux'
         run: |
           mkdir -p dist/manager/browser out/packages/ReMarkableBuddiesManager-linux-x64
-          unzip -q "$RUNNER_TEMP/packages/manager-browser.zip" -d dist/manager/browser
-          unzip -q "$RUNNER_TEMP/packages/manager-linux-x64.zip" -d out/packages/ReMarkableBuddiesManager-linux-x64
+          unzip -q "$RUNNER_TEMP/manager-candidate/packages/manager-browser.zip" -d dist/manager/browser
+          unzip -q "$RUNNER_TEMP/manager-candidate/packages/manager-linux-x64.zip" -d out/packages/ReMarkableBuddiesManager-linux-x64
           cp dist/manager/browser/build-info.json electron/build-info.json
+      - name: Verify retained Debian package without installing it
+        if: runner.os == 'Linux'
+        run: python cicd/release/build.py verify-debian --tag "$TAG" --sha "$SHA" --output "$RUNNER_TEMP/manager-candidate"
       - name: Extract verified Windows artifacts without rebuilding
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          Expand-Archive -LiteralPath "$env:RUNNER_TEMP/packages/manager-browser.zip" -DestinationPath dist/manager/browser
-          Expand-Archive -LiteralPath "$env:RUNNER_TEMP/packages/manager-win32-x64.zip" -DestinationPath out/packages/ReMarkableBuddiesManager-win32-x64
+          Expand-Archive -LiteralPath "$env:RUNNER_TEMP/manager-candidate/packages/manager-browser.zip" -DestinationPath dist/manager/browser
+          Expand-Archive -LiteralPath "$env:RUNNER_TEMP/manager-candidate/packages/manager-win32-x64.zip" -DestinationPath out/packages/ReMarkableBuddiesManager-win32-x64
           Copy-Item -LiteralPath dist/manager/browser/build-info.json -Destination electron/build-info.json
       - name: Set trusted host interpreter for retained-package controls
         shell: bash
@@ -829,7 +835,7 @@ jobs:
           npm run test:shared-preferences-hosts -- --packaged
       - name: Confirm integration preserved upload bytes
         shell: bash
-        run: python cicd/release/build.py verify --tag "$TAG" --sha "$SHA" --output "$RUNNER_TEMP/packages" --oracle-root "$ORACLE_ROOT"
+        run: python cicd/release/build.py verify --tag "$TAG" --sha "$SHA" --output "$RUNNER_TEMP/manager-candidate" --installer-sha256 "$INSTALLER_SHA256" --oracle-root "$ORACLE_ROOT"
       - name: Bind the native retained test to the unpacked shipping oracle
         run: |
           python - <<'PY'
@@ -926,7 +932,7 @@ jobs:
           assert (binary.parent / 'provenance.json').read_bytes() == original
           PY
       - name: Confirm native qualification preserved every original ZIP
-        run: python cicd/release/build.py verify --tag "$TAG" --sha "$SHA" --output "$RUNNER_TEMP/packages" --oracle-root "$ORACLE_ROOT"
+        run: python cicd/release/build.py verify --tag "$TAG" --sha "$SHA" --output "$RUNNER_TEMP/manager-candidate" --installer-sha256 "$INSTALLER_SHA256" --oracle-root "$ORACLE_ROOT"
     defaults:
       run:
         shell: bash
@@ -944,6 +950,7 @@ jobs:
     env:
       TAG: ${{ needs.build.outputs.tag }}
       SHA: ${{ needs.build.outputs.sha }}
+      INSTALLER_SHA256: ${{ needs.build.outputs.installer_sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -978,7 +985,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.build.outputs.artifact_id }}
-          path: ${{ runner.temp }}/packages
+          path: ${{ runner.temp }}/manager-candidate
           merge-multiple: true
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -1082,7 +1089,7 @@ jobs:
               output.write('ORACLE_ROOT=' + str(root) + '\n')
           PY
       - name: Verify the exact integration-tested upload inventory
-        run: python cicd/release/build.py verify --tag "$TAG" --sha "$SHA" --output "$RUNNER_TEMP/packages" --oracle-root "$ORACLE_ROOT"
+        run: python cicd/release/build.py verify --tag "$TAG" --sha "$SHA" --output "$RUNNER_TEMP/manager-candidate" --installer-sha256 "$INSTALLER_SHA256" --oracle-root "$ORACLE_ROOT"
       - name: Official tag only after every preceding job passed
         run: |
           set -euo pipefail
@@ -1144,7 +1151,7 @@ jobs:
           RELEASE_OBSERVATION: ${{ steps.before_upload.outputs.data }}
           GITHUB_TOKEN: ${{ github.token }}
           EXPECTED_ID: ${{ steps.create.outputs.data && fromJSON(steps.create.outputs.data).id || steps.lookup_proof.outputs.release_id }}
-        run: python cicd/release/verify_release.py retained --tag "$TAG" --sha "$SHA" --release-id "$EXPECTED_ID" --packages "$RUNNER_TEMP/packages" --missing "$RUNNER_TEMP/missing-packages" --oracle-root "$ORACLE_ROOT"
+        run: python cicd/release/verify_release.py retained --tag "$TAG" --sha "$SHA" --release-id "$EXPECTED_ID" --candidate-dir "$RUNNER_TEMP/manager-candidate" --installer-sha256 "$INSTALLER_SHA256" --missing "$RUNNER_TEMP/missing-packages" --oracle-root "$ORACLE_ROOT"
       - uses: svenstaro/upload-release-action@29e53e917877a24fad85510ded594ab3c9ca12de
         if: steps.retained.outputs.draft == 'true' && steps.retained.outputs.files != ''
         with:
@@ -1175,7 +1182,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           EXPECTED_ID: ${{ steps.retained.outputs.release_id }}
         run: |
-          python cicd/release/verify_release.py retained --complete --tag "$TAG" --sha "$SHA" --release-id "$EXPECTED_ID" --packages "$RUNNER_TEMP/packages" --missing "$RUNNER_TEMP/missing-packages" --oracle-root "$ORACLE_ROOT"
+          python cicd/release/verify_release.py retained --complete --tag "$TAG" --sha "$SHA" --release-id "$EXPECTED_ID" --candidate-dir "$RUNNER_TEMP/manager-candidate" --installer-sha256 "$INSTALLER_SHA256" --missing "$RUNNER_TEMP/missing-packages" --oracle-root "$ORACLE_ROOT"
           python cicd/release/freeze.py remote --tag "$TAG" --sha "$SHA"
       - uses: octokit/request-action@b91aabaa861c777dcdb14e2387e30eddf04619ae
         if: steps.complete.outputs.draft == 'true'

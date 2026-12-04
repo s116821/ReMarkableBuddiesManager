@@ -310,9 +310,12 @@ test('Integration and Release use original Build provenance and never rebuild th
     assert.equal(extract.if, undefined);
     assert.match(extract.run, /Unexpected CI tar membership/);
     assert.match(extract.run, /provenance_sha256/);
-    for (const step of job.steps.filter(s => /cicd\/release\/(?:build.py verify|verify_release.py retained)/.test(s.run ?? '')))
+    for (const step of job.steps.filter(s => /cicd\/release\/(?:build\.py verify|verify_release\.py retained)\s/.test(s.run ?? '')))
       assert.match(step.run, /--oracle-root "\$ORACLE_ROOT"/);
   }
+  const verifyPortable = integration.steps.findIndex(s => /build\.py verify\s/.test(s.run ?? ''));
+  const verifyInstaller = integration.steps.findIndex(s => /build\.py verify-debian\s/.test(s.run ?? ''));
+  assert.ok(verifyPortable >= 0 && verifyInstaller > verifyPortable);
   const bound = integration.steps.find(s => s.name === 'Bind the native retained test to the unpacked shipping oracle');
   const tests = integration.steps.find(s => s.name === 'Exercise the retained command through the precompiled archive tests');
   const native = integration.steps.find(s => s.name === 'Verify native Windows resource locking with the retained command');
