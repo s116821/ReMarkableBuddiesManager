@@ -15,7 +15,7 @@ const managerAssets = ['manager-browser.zip', 'manager-linux-x64.zip', 'manager-
 const releaseUrl = 'https://api.github.com/repos/s116821/ReMarkableBuddies/releases/latest';
 
 async function installFixture(context, localOrigin) {
-  const fixture = { tag: 'v0.3.0', managerTag: 'v0.4.0', managerFail: false, managerRequests: 0, fail: false, pending: undefined, requests: 0, unexpected: [], errors: [] };
+  const fixture = { tag: 'v0.3.0', buddyFiles: ['provenance.json'], managerTag: 'v0.4.0', managerFail: false, managerRequests: 0, fail: false, pending: undefined, requests: 0, unexpected: [], errors: [] };
   const observeErrors = page => page.on('pageerror', error => fixture.errors.push(error.message));
   context.on('page', observeErrors);
   for (const page of context.pages()) observeErrors(page);
@@ -37,7 +37,10 @@ async function installFixture(context, localOrigin) {
       return route.fulfill({ status: fixture.fail ? 503 : 200, headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Accept,X-GitHub-Api-Version' }, json: {
         tag_name: fixture.tag, draft: false, prerelease: false,
         html_url: `https://github.com/s116821/ReMarkableBuddies/releases/tag/${fixture.tag}`,
-        published_at: '2026-10-08T12:00:00Z', assets: [],
+        published_at: '2026-10-08T12:00:00Z', assets: fixture.buddyFiles.map(name => ({
+          name, state: 'uploaded', size: 12,
+          browser_download_url: `https://github.com/s116821/ReMarkableBuddies/releases/download/${fixture.tag}/${name}`,
+        })),
       } });
     }
     if (url.startsWith('file:') || (localOrigin && new URL(url).origin === localOrigin)) return route.continue();
@@ -62,6 +65,7 @@ async function verify(page, host, fixture) {
     if (destination === 'data') assert.equal(await page.locator('#product-settings-title').count(),0);
   }
   await page.getByTestId('official-version').filter({ hasText: fixture.tag }).waitFor();
+  await page.getByText('Release assets are incomplete or unpublished.', { exact: true }).waitFor();
   assert.equal(await page.getByTestId('installed-version').textContent(), 'Unknown — tablet not connected');
   assert.equal(await page.getByTestId('eligible-version').textContent(), 'Qualified available version: unavailable');
   assert.equal(await page.getByRole('button', { name: 'Install unavailable', exact: true }).isDisabled(), true);
@@ -80,8 +84,11 @@ async function verify(page, host, fixture) {
   await page.getByText('Displayed Manager candidate is from a previous successful check.', { exact: true }).waitFor();
   fixture.managerFail = false;
   if (host === 'Browser') await page.locator('section[aria-labelledby="manager-release-title"]').screenshot({ path: 'test-results/manager-self-browser.png' });
+  fixture.buddyFiles.push('reader-buddy-armv7-unknown-linux-gnueabihf.tar.gz', 'reader-buddy-aarch64-unknown-linux-gnu.tar.gz');
   fixture.tag = 'v0.4.0'; await page.getByRole('button', { name: 'Refresh releases' }).click();
   await page.getByTestId('official-version').filter({ hasText: fixture.tag }).waitFor();
+  await page.getByText('No matching Buddy tablet installer is listed in this GitHub release.', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Install unavailable', exact: true }).isDisabled(), true);
   await page.evaluate(() => localStorage.setItem('remarkable-buddies-manager.release-source', 'community'));
   await page.reload();
   assert.equal(await page.locator('#release-source').inputValue(), 'community');

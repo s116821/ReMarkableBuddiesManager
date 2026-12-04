@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { decodeCandidate, ReleaseController, RELEASE_API, SOURCE_KEY, POLL_MS } from '../src/releases.ts';
-const release = (tag = 'v0.3.0') => ({ tag_name: tag, draft: false, prerelease: false,
+const buddyFiles = ['reader-buddy-armv7-unknown-linux-gnueabihf.tar.gz', 'reader-buddy-aarch64-unknown-linux-gnu.tar.gz', 'provenance.json'];
+const release = (tag = 'v0.3.0', files = buddyFiles) => ({ tag_name: tag, draft: false, prerelease: false,
   html_url: `https://github.com/s116821/ReMarkableBuddies/releases/tag/${tag}`, published_at: '2026-10-08T12:00:00Z',
-  assets: [{ name: 'package.apk', state: 'uploaded', size: 12,
-    browser_download_url: `https://github.com/s116821/ReMarkableBuddies/releases/download/${tag}/package.apk` }] });
+  assets: files.map(name => ({ name, state: 'uploaded', size: 12,
+    browser_download_url: `https://github.com/s116821/ReMarkableBuddies/releases/download/${tag}/${name}` })) });
 const response = (value, status = 200) => new Response(JSON.stringify(value), { status });
 test('stable identity excludes previews, wrong provenance and incomplete asset state', () => {
   assert.equal(decodeCandidate(release()).assetsPublished, true);
@@ -12,6 +13,23 @@ test('stable identity excludes previews, wrong provenance and incomplete asset s
   const incomplete = release(); incomplete.assets[0].state = 'starter';
   assert.equal(decodeCandidate(incomplete).assetsPublished, false);
   assert.equal(decodeCandidate({ ...release(), assets: [] }).assetsPublished, false);
+});
+test('the official Buddy archives, a partial upload and a tablet installer are distinguishable', () => {
+  const tag = 'v0.79.5';
+  for (const missing of buddyFiles) {
+    assert.equal(decodeCandidate(release(tag, buddyFiles.filter(name => name !== missing))).assetsPublished, false);
+  }
+  assert.equal(decodeCandidate(release(tag, [...buddyFiles, buddyFiles[0]])).assetsPublished, false);
+  assert.equal(decodeCandidate(release(tag)).tabletInstallerListed, false);
+  for (const other of ['notes.apk', 'remarkable-buddies-0.79.4-r0.armv7.apk']) {
+    assert.equal(decodeCandidate(release(tag, [...buddyFiles, other])).tabletInstallerListed, false);
+  }
+  for (const arch of ['armv7', 'aarch64']) {
+    const files = release(tag, [...buddyFiles, `remarkable-buddies-0.79.5-r2.${arch}.apk`]);
+    assert.equal(decodeCandidate(files).tabletInstallerListed, true);
+    files.assets.at(-1).state = 'starter';
+    assert.equal(decodeCandidate(files).tabletInstallerListed, false);
+  }
 });
 test('refresh discovers stable promotion; rate limit marks retained metadata stale', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
@@ -72,6 +90,10 @@ test('Manager stable identity is repository-specific and requires all expected p
   assert.throws(() => decodeCandidate(release(), 'manager'));
   for (const patch of [{ draft: true }, { prerelease: true }, { tag_name: 'v0.4.0-rc.1' }]) assert.throws(() => decodeCandidate({ ...own, ...patch }, 'manager'));
   assert.equal(decodeCandidate({ ...own, assets: own.assets.slice(1) }, 'manager').assetsPublished, false);
+  for (const [name, expected] of [['manager-linux-x64.deb', true], ['release-notes.txt', false]]) {
+    const extra = { ...own.assets[0], name, browser_download_url: own.assets[0].browser_download_url.replace(own.assets[0].name, name) };
+    assert.equal(decodeCandidate({ ...own, assets: [...own.assets, extra] }, 'manager').assetsPublished, expected);
+  }
   const bad = structuredClone(own); bad.assets[0].browser_download_url = 'https://other.invalid/file.zip';
   assert.equal(decodeCandidate(bad, 'manager').assetsPublished, false);
 });
