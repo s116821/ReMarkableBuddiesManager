@@ -1,12 +1,15 @@
+import portableFiles from '../host/portable-release-files.json' with { type: 'json' };
+
 export type ReleaseStream = 'buddy' | 'manager';
 const REPOSITORIES = Object.freeze({ buddy: 's116821/ReMarkableBuddies', manager: 's116821/ReMarkableBuddiesManager' });
 export const RELEASE_API = `https://api.github.com/repos/${REPOSITORIES.buddy}/releases/latest`;
 export const MANAGER_RELEASE_API = `https://api.github.com/repos/${REPOSITORIES.manager}/releases/latest`;
-export const MANAGER_ASSETS = Object.freeze(['manager-browser.zip', 'manager-linux-x64.zip', 'manager-win32-x64.zip', 'provenance.json']);
+export const MANAGER_ASSETS = Object.freeze([...portableFiles.manager, 'provenance.json']);
+const BUDDY_ASSETS = Object.freeze([...portableFiles.buddy, 'provenance.json']);
 export const SOURCE_KEY = 'remarkable-buddies-manager.release-source';
 export const POLL_MS = 5 * 60_000;
 export type ReleaseSource = 'official' | 'community';
-export interface Candidate { tag: string; publishedAt: string; assetsPublished: boolean }
+export interface Candidate { tag: string; publishedAt: string; assetsPublished: boolean; tabletInstallerListed?: boolean }
 export interface ReleaseState {
   preference: ReleaseSource; persistenceError: boolean;
   status: 'idle' | 'checking' | 'ready' | 'missing' | 'error';
@@ -27,15 +30,30 @@ export function decodeCandidate(value: unknown, stream: ReleaseStream = 'buddy')
       typeof r.published_at !== 'string' || !Number.isFinite(Date.parse(r.published_at)) || !Array.isArray(r.assets)) {
     throw new Error('Release identity is not a published official stable tag.');
   }
-  const assetsPublished = r.assets.length > 0 && r.assets.every((asset: unknown) => {
-    if (!asset || typeof asset !== 'object') return false;
+  const names = new Set<string>();
+  for (const asset of r.assets) {
+    if (!asset || typeof asset !== 'object') continue;
     const a = asset as Record<string, unknown>;
-    return typeof a.name === 'string' && a.state === 'uploaded' && typeof a.size === 'number' &&
+    if (typeof a.name === 'string' && a.name.length > 0 && a.state === 'uploaded' && typeof a.size === 'number' &&
       Number.isSafeInteger(a.size) && a.size > 0 &&
-      a.browser_download_url === `https://github.com/${repository}/releases/download/${r.tag_name}/${a.name}`;
-  });
-  const expectedAssets = stream !== 'manager' || MANAGER_ASSETS.every(name => r.assets instanceof Array && r.assets.some((a: unknown) => !!a && typeof a === 'object' && (a as Record<string, unknown>).name === name));
-  return { tag: r.tag_name, publishedAt: r.published_at, assetsPublished: assetsPublished && expectedAssets };
+      a.browser_download_url === `https://github.com/${repository}/releases/download/${r.tag_name}/${a.name}`) {
+      names.add(a.name);
+    }
+  }
+  const required = stream === 'buddy' ? BUDDY_ASSETS : MANAGER_ASSETS;
+  const managerInventoryMatches = stream !== 'manager' || [...names].every(name =>
+    MANAGER_ASSETS.includes(name) || name === portableFiles.ubuntuInstaller);
+  const candidate: Candidate = {
+    tag: r.tag_name,
+    publishedAt: r.published_at,
+    assetsPublished: names.size === r.assets.length && required.every(name => names.has(name)) && managerInventoryMatches,
+  };
+  if (stream === 'buddy') {
+    const prefix = `remarkable-buddies-${r.tag_name.slice(1)}-r`;
+    candidate.tabletInstallerListed = [...names].some(name =>
+      name.startsWith(prefix) && /^(0|[1-9]\d*)\.(armv7|aarch64)\.apk$/.test(name.slice(prefix.length)));
+  }
+  return candidate;
 }
 
 // Read-only metadata and app policy. No tablet, package mutations or qualifying verifier.
