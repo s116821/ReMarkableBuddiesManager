@@ -24,9 +24,10 @@ Manager and Rust have independent [release streams](https://github.com/s116821/R
 
 ## Install Manager on Ubuntu 24.04 x64
 
-Extract `manager-linux-x64.deb` from the verified Manager release's
-`manager-linux-x64.zip`, then run `sudo apt install ./manager-linux-x64.deb` from
-its directory. Open **ReMarkableBuddies Manager** from the application menu.
+Download `manager-linux-x64.deb` from the official Manager release. Compare
+`sha256sum manager-linux-x64.deb` with the SHA-256 shown for that asset, then run
+`sudo apt install ./manager-linux-x64.deb` in its directory. Open
+**ReMarkableBuddies Manager** from the application menu.
 The package installs Chromium's sandbox helper with the ownership and permissions
 Electron expects. To read a tablet, set up the protected profile and launch
 Manager with the environment described in the [wired observation guide](docs/wired-observation.md).

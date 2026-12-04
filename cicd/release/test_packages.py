@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 from artifacts import Release, sha256
-from build import assemble, verify_packages
+from build import assemble, verify_candidate, verify_packages
 from debian import ARCHIVE_NAME, build_debian, verify_debian
 
 class PackageControls(unittest.TestCase):
@@ -35,7 +35,8 @@ class PackageControls(unittest.TestCase):
             (dest / "LICENSE").write_text("fixture license")
             for entry in dest.rglob("*"):
                 entry.chmod(0o755 if entry.is_dir() or entry.name == "ReMarkableBuddiesManager" else 0o644)
-            packages = root / "packages"
+            distribution = root / "manager-candidate"
+            packages = distribution / "packages"
             real_installer = shutil.which("dpkg-deb")
 
             def build_fixture(source, destination, version):
@@ -45,17 +46,20 @@ class PackageControls(unittest.TestCase):
                     destination.write_bytes(b"Linux installer stand-in")
 
             with patch("build.source_identity") as source, patch("build.build_debian", build_fixture):
-                assemble(root, candidate, packages)
+                installer_hash = assemble(root, candidate, distribution)
                 source.assert_called_once_with(root, candidate)
-            verified = verify_packages(packages, candidate)
+            verified = verify_candidate(distribution, candidate, installer_hash)
+            self.assertEqual(sha256(distribution / ARCHIVE_NAME), installer_hash)
+            with self.assertRaisesRegex(ValueError, "frozen build"):
+                verify_candidate(distribution, candidate, "0" * 64)
             self.assertEqual(set(packages.iterdir()), {packages / name for name in verified["packages"]} | {packages / "provenance.json"})
             for filename, executable in (("manager-linux-x64.zip", True), ("manager-win32-x64.zip", False)):
                 with zipfile.ZipFile(packages / filename) as archive:
                     mode = archive.getinfo("ReMarkableBuddiesManager").external_attr >> 16
                     self.assertEqual(stat.S_IMODE(mode), 0o755 if executable else 0o644)
-                    if executable and real_installer:
-                        installer = archive.extract(ARCHIVE_NAME, root)
-                        verify_debian(Path(installer), root / "electron/build-info.json", candidate.tag[1:])
+                    self.assertNotIn(ARCHIVE_NAME, archive.namelist())
+            if real_installer:
+                verify_debian(distribution / ARCHIVE_NAME, root / "electron/build-info.json", candidate.tag[1:])
             # Execute the actual standard Linux extractor on the generated CI ZIP.
             if os.name != "nt":
                 # A fresh checkout has electron/, but neither generated parent chain.
