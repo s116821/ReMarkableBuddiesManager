@@ -4,7 +4,7 @@ export interface TabletObservation {
   service: { LoadState: string | null; ActiveState: string | null; SubState: string | null };
   installed_version: string | null; installed_firmware?: string | null; provenance: 'unknown';
 }
-export type ObservationStatus = 'unconfigured' | 'unsupported-host' | 'disconnected' | 'untrusted' | 'authentication-required' |
+export type ObservationStatus = 'unconfigured' | 'unsupported-host' | 'disconnected' | 'usb-start-failed' | 'untrusted' | 'authentication-required' |
   'timeout' | 'cancelled' | 'cable-lost' | 'observation-unavailable' | 'observed';
 export interface ObservationResult { contract_version: 1; status: ObservationStatus; observation: TabletObservation | null }
 export interface ObservationAdapter {
@@ -16,6 +16,7 @@ export interface ConnectionState { status: ObservationStatus | 'unchecked' | 'ch
 export const CONNECTION_LABELS: Record<ConnectionState['status'], string> = {
   unchecked: 'Tablet not checked',
   unconfigured: 'Not configured', 'unsupported-host': 'Host transport unavailable', disconnected: 'Wired tablet unavailable',
+  'usb-start-failed': 'Tablet USB adapter failed to start',
   untrusted: 'Tablet trust required', 'authentication-required': 'Authentication required', timeout: 'Tablet read timed out',
   cancelled: 'Disconnected', 'cable-lost': 'Cable or route changed', 'observation-unavailable': 'Tablet state unavailable',
   observed: 'Wired tablet observed', checking: 'Reading tablet state…', 'device-changed': 'Tablet session changed',

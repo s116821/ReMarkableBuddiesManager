@@ -58,7 +58,8 @@ async function verify(page, expected) {
   assert.equal(await page.evaluate(() => typeof window.require), 'undefined');
 }
 const browser = await chromium.launch();
-const helper = await startHelper({ root: path.resolve('dist/manager/browser'), observer: { observe: async () => fixture,
+let nextRead = fixture;
+const helper = await startHelper({ root: path.resolve('dist/manager/browser'), observer: { observe: async () => nextRead,
   cancel: () => ({ contract_version: 1, status: 'cancelled', observation: null }) } });
 try {
   const context = await browser.newContext();
@@ -67,6 +68,12 @@ try {
   await page.goto(helper.origin + '/preview/');
   await verify(page, 'observed');
   await page.screenshot({ path: 'test-results/wired-browser.png', fullPage: true });
+  nextRead = validateResult({ contract_version: 1, status: 'usb-start-failed', observation: null });
+  const connection = page.locator('section[aria-labelledby="connection-title"]');
+  await connection.getByRole('button', { name: 'Read tablet state' }).click();
+  await connection.getByRole('heading', { name: 'Tablet USB adapter failed to start' }).waitFor();
+  assert.match(await connection.getByRole('alert').textContent(), /Code 10.*Device Manager/);
+  assert.equal(await page.getByTestId('tablet-model').count(), 0);
 } finally { await browser.close(); await helper.close(); }
 {
   const python = process.platform === 'win32' ? process.env.MANAGER_WIRED_PYTHON : path.join(root, 'fixture-python');
