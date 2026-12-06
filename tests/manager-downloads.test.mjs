@@ -36,7 +36,7 @@ test('shared controller suppresses malformed/changed and late disposed output',a
  let finish;const late=new DownloadController({request:()=>new Promise(r=>finish=r)},()=>{throw Error('Late callback');});const p=late.request({action:'status'});late.dispose();finish(pending());await p;assert.equal(late.state.operation_id,null);
 });
 test('actual helper rejects origin/session/query/extra host fields before download dispatch',async t=>{
- let calls=0;const helper=await startHelper({root:path.resolve('dist/manager/browser'),observer:{cancel(){}},driveAuth:{dispose(){}},downloads:{request:async()=>{calls++;return downloadState('idle');},dispose(){}}});t.after(()=>helper.close());
+ let calls=0;const helper=await startHelper({root:path.resolve('dist/manager/browser'),observer:{cancel(){}},downloads:{request:async()=>{calls++;return downloadState('idle');},dispose(){}}});t.after(()=>helper.close());
  const initial=await fetch(helper.origin+'/preview/');const cookie=initial.headers.get('set-cookie').split(';')[0],headers={Origin:helper.origin,Cookie:cookie,'Content-Type':'application/json'};
  const send=(q,h=headers,url='/manager-download')=>fetch(helper.origin+url,{method:'POST',headers:h,body:JSON.stringify(q)});
  assert.equal((await send({action:'start',tag,path:'/private'})).status,400);assert.equal((await send({action:'status'},{...headers,Origin:'https://untrusted.invalid'})).status,403);assert.equal((await send({action:'status'},headers,'/manager-download?path=private')).status,403);assert.equal(calls,0);

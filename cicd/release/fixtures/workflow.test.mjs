@@ -227,7 +227,6 @@ function repeatsCommonChecks(jobName, step) {
   const common = /cargo (?:fmt|clippy|test)|npm (?:run lint|test|run test:release|audit)|unittest discover|node --test cicd\/release\/fixtures\/workflow/;
   const selectedWindowsControls = new Set([
     'python -m unittest discover -s tests/wired -p test_windows.py -k WindowsNative -v',
-    'python -m unittest discover -s tests/drive -p test_store.py -k test_actual_broad_ntfs_grant_refuses -v',
   ]);
   if (jobName !== 'integration' || step.if !== "runner.os == 'Windows'" || step.shell !== 'bash')
     return common.test(step.run ?? '');
@@ -240,7 +239,6 @@ test('Windows native selections preserve platform coverage without admitting rep
     run: 'python -m unittest discover -s tests/wired -p test_windows.py -k WindowsNative -v',
   };
   assert.equal(repeatsCommonChecks('integration', selected), false);
-  assert.equal(repeatsCommonChecks('integration', {...selected, run: 'python -m unittest discover -s tests/drive -p test_store.py -k test_actual_broad_ntfs_grant_refuses -v'}), false);
   assert.equal(repeatsCommonChecks('build', selected), true);
   assert.equal(repeatsCommonChecks('integration', {...selected, if: undefined}), true);
   assert.equal(repeatsCommonChecks('integration', {...selected, if: "runner.os == 'Linux'"}), true);

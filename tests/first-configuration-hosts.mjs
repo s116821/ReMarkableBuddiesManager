@@ -11,9 +11,6 @@ import {disconnectFor, readTabletFor} from './fixtures/navigation.mjs';
 const packaged = process.argv.includes('--packaged');
 const docRoot = path.resolve('dist/manager/browser');
 const observed = {...tablet, service: {LoadState: 'loaded', ActiveState: 'inactive', SubState: 'dead'}};
-const driveStatus = {contract_version: 1, status: 'unconfigured', account: null, checkedAt: null,
-  error: null, authorizationId: null, backupReady: false};
-
 async function isolate(context, origin) {
   await context.route('**/*', route => {
     const url = route.request().url();
@@ -107,7 +104,6 @@ wire.state.existing = true;
 wire.observer.personalization = request => personalizationAfterFirstSave(wire.state, observed, request);
 const helper = await startHelper({
   root: docRoot, observer: wire.observer,
-  driveAuth: {status: async () => driveStatus, dispose() {}},
   downloads: {async request() { throw Error('Fixture has no downloads'); }, dispose() {}},
 });
 const browser = await chromium.launch();
@@ -153,7 +149,6 @@ try {
     const path = require('node:path');
     const root = app.isPackaged ? path.join(process.resourcesPath, 'host') : path.join(app.getAppPath(), 'host');
     const {WiredObserver} = require(path.join(root, 'observer.mjs'));
-    const {DriveAuth} = require(path.join(root, 'drive-auth.mjs'));
     const {firstConfigurationFixture, personalizationAfterFirstSave} = require(path.join(fixture.root, 'tests/fixtures/first-configuration.mjs'));
     const wire = firstConfigurationFixture();
     wire.state.existing = true;
@@ -167,9 +162,8 @@ try {
     WiredObserver.prototype.personalization = function (request) {
       return personalizationAfterFirstSave(wire.state, this.lastObservation, request);
     };
-    DriveAuth.prototype.status = async () => fixture.driveStatus;
     await BrowserWindow.getAllWindows()[0].loadFile(path.join(app.getAppPath(), 'dist/manager/browser/index.html'));
-  }, {root: path.resolve('.'), observed, driveStatus});
+  }, {root: path.resolve('.'), observed});
   const refused = await page.evaluate(async () => {
     const host = globalThis.managerHost;
     const badCalls = [() => host.firstConfiguration({action: 'retained', path: '/foreign'}),

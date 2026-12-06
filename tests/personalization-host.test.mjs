@@ -35,7 +35,7 @@ test('actual child stdin and strict custody/readback bind fixed actions, refuse 
 });
 test('real helper personalized route retains origin/session/canonical body and strict fixed input before dispatch', async t => {
   let calls = 0, observed;
-  const helper = await startHelper({ root: path.resolve('dist/manager/browser'), observer: { cancel() {}, personalization: async q => { calls++; observed = q; return { operation: q.operation }; } }, driveAuth: { dispose() {} } }); t.after(() => helper.close());
+  const helper = await startHelper({ root: path.resolve('dist/manager/browser'), observer: { cancel() {}, personalization: async q => { calls++; observed = q; return { operation: q.operation }; } } }); t.after(() => helper.close());
   const initial = await fetch(helper.origin + '/preview/'); const cookie = initial.headers.get('set-cookie').split(';')[0];
   const headers = { Origin: helper.origin, Cookie: cookie, 'Content-Type': 'application/json' };
   const send = (body, h = headers) => fetch(helper.origin + '/manager-personalization', { method: 'POST', headers: h, body });
