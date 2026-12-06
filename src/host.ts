@@ -51,8 +51,6 @@ import type { DownloadAdapter } from './manager-downloads';
 import type { RuntimeAdapter, RuntimeResult } from './runtime-identity';
 import type { PersonalizationRequest } from '../host/personalization.mjs';
 import type { PersonalizationAdapter, PersonalizationResult } from './personalization';
-import type { DriveAdapter } from './drive-auth';
-import { parseDriveState, parseDriveBegin, unavailableDrive } from '../host/drive-protocol.mjs';
 import type { InspectionAdapter, InspectionResult } from './owned-data';
 import type { ObservationAdapter, ObservationResult } from './observation';
 const restoreBridge=(route:'/manager-ordinary-restore'|'/manager-notebook-restore')=>async (request: import('../host/ordinary-restore-protocol.mjs').RestoreRequest|null) => {
@@ -92,7 +90,6 @@ export interface ManagerHost extends ObservationAdapter, InspectionAdapter {
   readonly inspectSavedMode?: SavedModeAdapter['inspectSavedMode'];
   readonly memoryQuery?: MemoryAdapter['memoryQuery'];
   readonly downloads?: DownloadAdapter;
-  readonly driveAuth?: DriveAdapter;
   readonly inspectRuntime?: RuntimeAdapter['inspectRuntime'];
   readonly personalization?: PersonalizationAdapter['personalization'];
   readonly contract_version: 1;
@@ -112,20 +109,6 @@ async function helper(action: 'observe' | 'cancel' | 'inspect-owned' | 'inspect-
     return await response.json() as ObservationResult;
   } catch { return { contract_version: 1, status: 'unconfigured', observation: null }; }
 }
-async function driveHelper(action: string, authorizationId?: string) {
-  if (location.hostname !== '127.0.0.1' || location.protocol !== 'http:') throw new Error('Drive helper unavailable');
-  const response = await fetch('/manager-drive', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(action === 'revoke' ? { action, authorizationId } : { action }), signal: AbortSignal.timeout(60000) });
-  if (!response.ok) throw new Error('Drive helper unavailable');
-  const value: unknown = await response.json(); return action === 'begin' ? parseDriveBegin(value) : parseDriveState(value);
-}
-const browserDrive: DriveAdapter = {
-  status: () => driveHelper('status') as ReturnType<DriveAdapter['status']>, begin: () => driveHelper('begin') as ReturnType<DriveAdapter['begin']>,
-  check: () => driveHelper('check') as ReturnType<DriveAdapter['check']>, cancel: () => driveHelper('cancel') as ReturnType<DriveAdapter['cancel']>,
-  disconnect: () => driveHelper('disconnect') as ReturnType<DriveAdapter['disconnect']>, revoke: id => driveHelper('revoke', id) as ReturnType<DriveAdapter['revoke']>,
-};
-export const unsupportedDrive: DriveAdapter = { status: async () => unavailableDrive(), begin: async () => ({ state: unavailableDrive(), authorizationUrl: null }),
-  check: async () => unavailableDrive(), cancel: async () => unavailableDrive(), disconnect: async () => unavailableDrive(), revoke: async () => unavailableDrive() };
 export function currentHost(): ManagerHost {
   return window.managerHost ?? Object.freeze({ downloads: { request: async (q: import('../host/manager-download-protocol.mjs').DownloadRequest) => {
       if (location.hostname !== '127.0.0.1' || location.protocol !== 'http:') throw new Error('Download host unavailable');
@@ -135,7 +118,7 @@ export function currentHost(): ManagerHost {
       try { for (;;) { const result = await reader.read(); if (result.done) break; bytes += result.value.byteLength; if (bytes > 2048) throw new Error('Download response refused'); chunks.push(result.value); } } finally { await reader.cancel().catch(() => {}); }
       const raw = new Uint8Array(bytes); let offset = 0; for (const chunk of chunks) { raw.set(chunk, offset); offset += chunk.byteLength; }
       return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw));
-    } }, driveAuth: browserDrive, contract_version: 1 as const, kind: 'browser' as const, transport: 'not-configured' as const,
+    } }, contract_version: 1 as const, kind: 'browser' as const, transport: 'not-configured' as const,
     canRequestWiredRead: canRequestBrowserWiredRead(),
     portableConfiguration: async (request:import('../host/portable-configuration-protocol.mjs').PortableRequest|null)=>{
       if(location.hostname!=='127.0.0.1'||location.protocol!=='http:')throw Error('Portable preferences helper unavailable');

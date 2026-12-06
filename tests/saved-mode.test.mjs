@@ -134,7 +134,7 @@ test('actual browser helper guards identity-only requests and refuses an unreduc
   const root = await mkdtemp(path.join(os.tmpdir(), 'manager-saved-mode-helper-')); await writeFile(path.join(root, 'index.html'), '<main>fixture</main>');
   t.after(() => rm(root, { recursive: true, force: true }));
   let calls = 0, leak = false;
-  const helper = await startHelper({ root, observer: { cancel() {}, inspectSavedMode: async q => { calls++; assert.deepEqual(q, request()); return leak ? privateReply(report('shared-group')) : reply(report('shared-group')); } }, driveAuth: { dispose() {} } });
+  const helper = await startHelper({ root, observer: { cancel() {}, inspectSavedMode: async q => { calls++; assert.deepEqual(q, request()); return leak ? privateReply(report('shared-group')) : reply(report('shared-group')); } } });
   t.after(() => helper.close());
   const initial = await fetch(helper.origin + '/preview/'); const cookie = initial.headers.get('set-cookie').split(';')[0];
   const headers = { Origin: helper.origin, Cookie: cookie, 'Content-Type': 'application/json' };

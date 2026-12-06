@@ -9,7 +9,6 @@ import {showPanel, readTabletFor} from './fixtures/navigation.mjs';
 // Actual shared renderer and guarded browser helper; tablet reports are synthetic.
 const fixture = modelFixture();
 const helper = await startHelper({root:path.resolve('dist/manager/browser'), observer:fixture.observer,
-  driveAuth:{dispose(){}, status:async()=>({contract_version:1,status:'unconfigured',account:null,checkedAt:null,error:null,authorizationId:null,backupReady:false})},
   downloads:{dispose(){},request:async()=>{throw Error('Synthetic download unavailable');}},
 });
 await mkdir('test-results', {recursive:true});

@@ -113,13 +113,11 @@ try {
     assert.equal(await page.evaluate(() => window.managerHost.basicSettings({},{}).then(()=>'accepted',()=>'refused')),'refused');
     assert.equal(await page.evaluate(() => window.managerHost.researchSettings({action:'retained',path:'/unapproved'}).then(()=>'accepted',()=>'refused')),'refused');
     assert.equal(await page.evaluate(() => window.managerHost.researchSettings({},{}).then(()=>'accepted',()=>'refused')),'refused');
-    assert.deepEqual(host.keys.sort(), ['basicSettings', 'cancel', 'contract_version', 'conversationManagement', 'credentialReference', 'downloads', 'driveAuth', 'firstConfiguration', 'handwritingRecords', 'inspectConversations', 'inspectMemory', 'inspectOwned', 'inspectOwnedV3', 'inspectRuntime', 'inspectSavedConfiguration', 'inspectSavedMode', 'inspectSourceCache', 'kind', 'localModeChoice', 'memoryForget', 'memoryQuery', 'memorySettings', 'modelCredential', 'modelSettings', 'notebookArchive', 'notebookRestore', 'observe', 'ordinaryExport', 'ordinaryRestore', 'personalization', 'portableConfiguration', 'productSettings', 'researchSettings', 'selectedArchive', 'sourceCacheCleanup', 'storageInitialization', 'transport']);
+    assert.deepEqual(host.keys.sort(), ['basicSettings', 'cancel', 'contract_version', 'conversationManagement', 'credentialReference', 'downloads', 'firstConfiguration', 'handwritingRecords', 'inspectConversations', 'inspectMemory', 'inspectOwned', 'inspectOwnedV3', 'inspectRuntime', 'inspectSavedConfiguration', 'inspectSavedMode', 'inspectSourceCache', 'kind', 'localModeChoice', 'memoryForget', 'memoryQuery', 'memorySettings', 'modelCredential', 'modelSettings', 'notebookArchive', 'notebookRestore', 'observe', 'ordinaryExport', 'ordinaryRestore', 'personalization', 'portableConfiguration', 'productSettings', 'researchSettings', 'selectedArchive', 'sourceCacheCleanup', 'storageInitialization', 'transport']);
     assert.equal(await page.evaluate(() => window.managerHost.memoryQuery({ path: '/unapproved' }).then(() => 'accepted', () => 'refused')), 'refused');
     assert.equal(await page.evaluate(() => window.managerHost.memoryQuery({}, {}).then(() => 'accepted', () => 'refused')), 'refused');
     assert.equal(await page.evaluate(() => window.managerHost.inspectSavedMode({ path: '/unapproved' }).then(() => 'accepted', () => 'refused')), 'refused');
     assert.equal(await page.evaluate(() => window.managerHost.inspectSavedMode({}, {}).then(() => 'accepted', () => 'refused')), 'refused');
-    assert.deepEqual(await page.evaluate(() => Object.keys(window.managerHost.driveAuth).sort()), ['begin', 'cancel', 'check', 'disconnect', 'revoke', 'status']);
-    assert.equal(await page.evaluate(() => window.managerHost.driveAuth.revoke({ path: '/unapproved' }).then(() => 'accepted', () => 'refused')), 'refused');
   } finally { await app.close(); }
 }
 await rm(root, { recursive: true });

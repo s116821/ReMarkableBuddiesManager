@@ -75,7 +75,7 @@ async function ui(page,control,kind){
 const f=addCleanupFixture(sourceCacheFixture());let ownerGate=null;
 const rawRun=f.observer.run;f.observer.run=async function(...args){if(ownerGate){ownerGate.entered.resolve();await ownerGate.wait.promise;}return rawRun.apply(this,args);};
 const snapshot=()=>({calls:f.calls.length,cancels:f.observer.cancels,cleanups:f.calls.filter(x=>x.action==='source-cache-cleanup').length,applies:f.calls.filter(x=>x.action==='source-cache-cleanup'&&x.selector==='apply').length});
-const helper=await startHelper({root:path.resolve(packaged?'dist/manager/browser':'test-results/development/browser'),observer:f.observer,driveAuth:{dispose(){},status:async()=>({contract_version:1,status:'unconfigured',account:null,checkedAt:null,error:null,authorizationId:null,backupReady:false})},downloads:{dispose(){},request:async()=>{throw Error('Synthetic unavailable');}}}),browser=await chromium.launch();
+const helper=await startHelper({root:path.resolve(packaged?'dist/manager/browser':'test-results/development/browser'),observer:f.observer,downloads:{dispose(){},request:async()=>{throw Error('Synthetic unavailable');}}}),browser=await chromium.launch();
 try{
  const context=await browser.newContext();await isolate(context,helper.origin);const page=await context.newPage();await page.goto(helper.origin+'/preview/');
  const request=(name,request)=>page.evaluate(async({route,request})=>{const r=await fetch('/manager-'+route,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(request)});if(!r.ok)throw Error('Synthetic HTTP '+r.status);return r.json();},{route:routes[name],request});

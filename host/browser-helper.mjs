@@ -48,21 +48,19 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { WiredObserver } from './observer.mjs';
-import { DriveAuth } from './drive-auth.mjs';
 import { parsePersonalizationRequest } from './personalization.mjs';
 import { ManagerDownloads } from './manager-downloads.mjs';
 import { parseDownloadRequest } from './manager-download-protocol.mjs';
 import { parseMemoryRequest } from './memory-query.mjs';
 import { parseSavedModeRequest, parseSavedModeResult } from './saved-mode.mjs';
 import { validateResult } from './observation-protocol.mjs';
-import { DRIVE_ACTIONS } from './drive-protocol.mjs';
 
 import {OrdinaryRestoreHost} from './ordinary-restore.mjs';
 import {parseRestoreRequest,parseRestoreResult,parseNotebookRestoreResult,restoreResponseContext} from './ordinary-restore-protocol.mjs';
 import {ConversationManagementHost} from './conversation-management.mjs';
 import {parseManagementRequest,parseManagementResult} from './conversation-management-protocol.mjs';
 // The host starts this helper explicitly; it serves the built UI on one loopback origin.
-export async function startHelper({ root, observer = new WiredObserver(), driveAuth = new DriveAuth(), downloads = new ManagerDownloads() }) {
+export async function startHelper({ root, observer = new WiredObserver(), downloads = new ManagerDownloads() }) {
   const io=new MaintenanceIO();let portable,notebook,storageInitialization,firstConfiguration,ownedV3,localMode,product,basic,model,archive,research,memorySettings,credential,modelCredential,sourceCache,cacheCleanup,conversations,management,restore,notebookRestore,selected,handwriting;
   const invalidatePeers=owner=>{for(const peer of [portable,notebookRestore,notebook,storageInitialization,firstConfiguration,ownedV3,localMode,product,basic,model,archive,research,memorySettings,credential,modelCredential,sourceCache,cacheCleanup,conversations,management,restore,selected,handwriting,forget])if(peer&&peer!==owner)peer.invalidate();};
   const forget = new MemoryForgetHost({ observer,io,beforeIO:()=>invalidatePeers(forget) });
@@ -347,19 +345,6 @@ export async function startHelper({ root, observer = new WiredObserver(), driveA
       catch { refuse(503); }
       return;
     }
-    if (url.pathname === '/manager-drive') {
-      if (req.method !== 'POST' || req.headers.origin !== origin || req.headers['content-type'] !== 'application/json' || req.headers.cookie !== `manager_session=${token}`) return refuse(403);
-      let body = '', bytes = 0;
-      try { for await (const chunk of req) { bytes += chunk.length; if (bytes > 192) return refuse(413); body += chunk; } } catch { return refuse(400); }
-      let value; try { value = JSON.parse(body); } catch { return refuse(400); }
-      if (!value || body !== JSON.stringify(value) || !DRIVE_ACTIONS.includes(value.action) || Object.keys(value).sort().join() !== (value.action === 'revoke' ? 'action,authorizationId' : 'action') ||
-          (value.action === 'revoke' && (typeof value.authorizationId !== 'string' || !/^[a-f0-9]{64}$/.test(value.authorizationId)))) return refuse(400);
-      try {
-        const output = value.action === 'revoke' ? await driveAuth.revoke(value.authorizationId) : await driveAuth[value.action]();
-        res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(output));
-      } catch { refuse(503); }
-      return;
-    }
     if (url.pathname === '/manager-host') {
       if (req.method !== 'POST' || req.headers.origin !== origin || req.headers['content-type'] !== 'application/json' ||
           req.headers.cookie !== `manager_session=${token}`) return refuse(403);
@@ -389,5 +374,5 @@ export async function startHelper({ root, observer = new WiredObserver(), driveA
   server.headersTimeout = 5000;
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   origin = `http://127.0.0.1:${server.address().port}`;
-  return { origin, server, close: async () => { closing = true; const configurationClosed = firstConfiguration.dispose(); portable.dispose(); observer.cancel(); restore.dispose(); notebookRestore.dispose(); localMode.dispose(); driveAuth.dispose(); downloads.dispose(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await configurationClosed; } };
+  return { origin, server, close: async () => { closing = true; const configurationClosed = firstConfiguration.dispose(); portable.dispose(); observer.cancel(); restore.dispose(); notebookRestore.dispose(); localMode.dispose(); downloads.dispose(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await configurationClosed; } };
 }

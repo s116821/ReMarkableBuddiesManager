@@ -5,7 +5,7 @@ import {startHelper} from '../host/browser-helper.mjs';
 import {portableFixture,identity,selected,defer} from './fixtures/portable-configuration.mjs';
 import {prepareRequest} from './fixtures/memory-forget.mjs';
 const view=v=>v.portable_configuration;
-async function open(t,f){const root=await mkdtemp(path.join(os.tmpdir(),'manager-portable-http-'));await writeFile(path.join(root,'index.html'),'<main>fixture</main>');t.after(()=>rm(root,{recursive:true,force:true}));const h=await startHelper({root,observer:f.observer,driveAuth:{dispose(){}}});t.after(()=>h.close());const page=await fetch(h.origin+'/preview/'),headers={Origin:h.origin,Cookie:page.headers.get('set-cookie').split(';')[0],'Content-Type':'application/json'};
+async function open(t,f){const root=await mkdtemp(path.join(os.tmpdir(),'manager-portable-http-'));await writeFile(path.join(root,'index.html'),'<main>fixture</main>');t.after(()=>rm(root,{recursive:true,force:true}));const h=await startHelper({root,observer:f.observer});t.after(()=>h.close());const page=await fetch(h.origin+'/preview/'),headers={Origin:h.origin,Cookie:page.headers.get('set-cookie').split(';')[0],'Content-Type':'application/json'};
  const send=(q,route='/manager-portable-configuration',head=headers)=>fetch(h.origin+route,{method:'POST',headers:head,body:typeof q==='string'||Buffer.isBuffer(q)?q:JSON.stringify(q)});
  const call=async(q,route)=>{const r=await send(q,route);assert.equal(r.status,200);return r.json();};return {...h,headers,send,call};}
 test('real loopback route enforces sender, exact bytes, closed file input and safe final projection',async t=>{

@@ -96,7 +96,7 @@ test('actual child dispatch validates raw output, reduces to fresh public data a
 test('actual loopback helper guards canonical requests and refuses raw-private response injection', async t => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'manager-memory-inspection-helper-')); await writeFile(path.join(root, 'index.html'), '<main>fixture</main>'); t.after(() => rm(root, { recursive: true, force: true }));
   let leak = false, calls = 0;
-  const helper = await startHelper({ root, observer: { cancel() {}, inspectMemory: async q => { calls++; assert.deepEqual(q, request()); return leak ? privateReply(report()) : reply(report()); } }, driveAuth: { dispose() {} } }); t.after(() => helper.close());
+  const helper = await startHelper({ root, observer: { cancel() {}, inspectMemory: async q => { calls++; assert.deepEqual(q, request()); return leak ? privateReply(report()) : reply(report()); } } }); t.after(() => helper.close());
   const initial = await fetch(helper.origin+'/preview/'); const headers = { Origin: helper.origin, Cookie: initial.headers.get('set-cookie').split(';')[0], 'Content-Type': 'application/json' };
   const send = (body, h=headers, suffix='') => fetch(helper.origin+'/manager-memory-inspection'+suffix, { method: 'POST', headers: h, body });
   for (const h of [{ ...headers, Origin: 'https://untrusted.invalid' }, { ...headers, Cookie: '' }, { ...headers, 'Content-Type': 'text/plain' }]) assert.equal((await send(JSON.stringify(request()), h)).status, 403);
