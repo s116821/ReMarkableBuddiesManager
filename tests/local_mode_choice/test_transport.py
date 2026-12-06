@@ -123,6 +123,48 @@ class Transport(unittest.TestCase):
         self.assertLess(len(json.dumps(envelope).encode()) + 1, q.MAX_REQUEST)
         self.assertNotIn('synthetic-refresh', json.dumps(envelope))
 
+    def test_connected_drive_consent_and_check_use_fixed_stdin_and_bound_reports(self):
+        from urllib.parse import urlencode
+        port = 41351
+        authorization = 'https://accounts.google.com/o/oauth2/v2/auth?' + urlencode({
+            'client_id': 'synthetic-fixture.apps.googleusercontent.com',
+            'redirect_uri': f'http://127.0.0.1:{port}/oauth/callback',
+            'response_type': 'code', 'scope': q.DRIVE_SCOPE, 'access_type': 'offline',
+            'prompt': 'consent', 'state': 'a' * 64, 'code_challenge': 'b' * 43, 'code_challenge_method': 'S256',
+        })
+        begin = dict(DRIVE_INSPECT, action='begin-consent', operation=BOOT, redirect_port=port)
+        ready = dict(drive_report('begin-consent', 'consent-required', DRIVE_ORIGINAL),
+                     consent={'authorization_url': authorization, 'expires_at_unix_seconds': 1800000000})
+        finish = {'control_version': 1, 'action': 'finish-consent', 'operation': BOOT,
+                  'state': 'a' * 64, 'code': 'fixture-code'}
+        current = dict(DRIVE_ORIGINAL, slot={'kind': 'present', 'sha256': 'e' * 64, 'metadata_sha256': 'f' * 64,
+                    'binding_sha256': DRIVE_BINDING, 'collection': COLLECTION})
+        connection = {'account_verified': True, 'account_label': 'Fixture account',
+                      'backup': {'mode': 'local-only', 'last_reported_status': None, 'latest_verified': None}}
+        verified = dict(drive_report('finish-consent', 'verified', current), connection=connection)
+        check = dict(DRIVE_INSPECT, action='check-connection')
+        status = dict(verified, action='check-connection', operation=None)
+        for body, report in [(begin, ready), (finish, verified), (check, status)]:
+            raw = json.dumps(body).encode()
+            reply = json.dumps(report).encode() + b'\n'
+            transport, channel = self.channel(reply)
+            channel.eof_received, channel.closed = True, False
+            with patch.object(q.shared, 'inspect', return_value={'boot_id': BOOT}) as observe:
+                result = q.execute(transport, q.request(json.dumps(drive_input(raw)).encode()))
+            self.assertEqual(observe.call_count, 2)
+            channel.exec_command.assert_called_once_with(q.PREFIX + 'drive-credential --sync-mode-input -')
+            channel.sendall.assert_called_once_with(raw)
+            self.assertEqual(base64.b64decode(result['_local_mode_raw']['stdout_base64']), reply)
+        with self.assertRaises(ValueError):
+            q.drive_report(dict(ready, consent=dict(ready['consent'],
+                           authorization_url=authorization.replace('41351', '41352'))),
+                           q.drive_request(json.dumps(begin).encode()))
+        with self.assertRaises(ValueError):
+            q.drive_report(dict(verified, connection=dict(connection, access_token='unapproved')),
+                           q.drive_request(json.dumps(finish).encode()))
+        with self.assertRaises(ValueError):
+            q.drive_request(json.dumps(dict(finish, verifier='unapproved')).encode())
+
     def test_drive_request_bounds_and_rejected_shape_precede_inspection(self):
         credential = drive_credential()
         raw = json.dumps(credential).encode()

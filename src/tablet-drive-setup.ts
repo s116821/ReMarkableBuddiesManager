@@ -17,6 +17,10 @@ const labels: Record<TabletDriveSetupState, string> = {
   expired: 'Sign-in expired. Start again.', capacity: 'Resolve pending credential changes before starting another.',
   unsupported: 'The installed Buddy does not support this setup.', invalidated: 'Setup changed or expired. Start again.',
   'recovery-required': 'The saved backup identity is unavailable. Reconnecting requires its original backup setup.',
+  'status-verified': 'The tablet verified its Google Drive account.',
+  'not-connected': 'The tablet has no saved Google Drive connection.',
+  'authorization-required': 'The tablet says Google Drive needs new consent.',
+  'finish-unconfirmed': 'The result could not be confirmed. Check the tablet’s Drive connection before trying again.',
 };
 
 export class TabletDriveSetupController {
@@ -42,6 +46,13 @@ export class TabletDriveSetupController {
     if (this.state.busy || !this.current(target)) return;
     this.clear(); this.target = {connection_id: target.connection_id, boot_id: target.boot_id};
     await this.run({action: 'begin', ...this.target, intent});
+  }
+
+  async checkConnection(target: TabletDriveIdentity) {
+    if (this.state.busy || !this.current(target) || this.state.view?.state === 'authorizing') return;
+    this.clear();
+    this.target = {connection_id: target.connection_id, boot_id: target.boot_id};
+    await this.run({action: 'check-connection', ...this.target});
   }
 
   async confirm() {

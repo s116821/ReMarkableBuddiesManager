@@ -1016,6 +1016,15 @@ export class App implements OnDestroy {
     if (this.connection().observation !== target || !this.canSetupTabletDrive()) return;
     await this.tabletDriveController.begin(target, intent);
   }
+  async checkTabletDriveConnection() {
+    const tablet = this.connection().observation;
+    if (!tablet || !this.canSetupTabletDrive()) return;
+    await this.connectionController.pauseObservation();
+    if (this.connection().observation === tablet && this.canSetupTabletDrive()) {
+      await this.tabletDriveController.checkConnection(tablet);
+    }
+  }
+  tabletDriveBackupTime(unixSeconds: number) { return new Date(unixSeconds * 1000).toLocaleString(); }
   async confirmTabletDrive() {
     if (!this.canSetupTabletDrive()) return;
     await this.connectionController.pauseObservation();

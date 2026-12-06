@@ -1,0 +1,73 @@
+import assert from 'node:assert/strict';
+import {fixture, hash, id} from './tablet-drive-setup.mjs';
+
+export const fixtureScope = 'https://www.googleapis.com/auth/drive.appdata';
+
+export function connectedDriveFixture({loseFinish = false, isolated = false} = {}) {
+  const f = fixture({present: isolated, isolated});
+  const run = f.observer.run.bind(f.observer);
+  const actions = [];
+  let callback, originalOperation;
+  const state = 'a'.repeat(64);
+  f.observer.observe = async function () {
+    return {contract_version: 1, status: 'observed', observation: structuredClone(this.lastObservation)};
+  };
+  f.observer.cancel = () => ({contract_version: 1, status: 'cancelled', observation: null});
+  f.observer.run = async (action, envelope) => {
+    const input = envelope.input_base64 && JSON.parse(Buffer.from(envelope.input_base64, 'base64'));
+    if (envelope.selector !== 'drive-credential' ||
+        !['begin-consent', 'finish-consent', 'cancel-consent', 'check-connection'].includes(input.action)) return run(action, envelope);
+    const report = {report_version: 1, action: input.action, operation: input.operation ?? null,
+      current: null, outcome: 'unavailable', disk_readback_verified: false};
+    const observe = outcome => Object.assign(report, {outcome, current: structuredClone(f.original), disk_readback_verified: true});
+    const verified = () => {
+      observe('verified');
+      report.connection = {
+        account_verified: true, account_label: 'Synthetic tablet account',
+        backup: isolated ? {
+          mode: 'isolated-backup', last_reported_status: 'current',
+          latest_verified: {marker_sha256: hash('example-backup'), complete_media: true, verified_at_unix_seconds: 1800000000},
+        } : {mode: 'local-only', last_reported_status: null, latest_verified: null},
+      };
+    };
+    actions.push(input.action);
+    assert.equal(input.control_version, 1);
+    if (input.action === 'begin-consent') {
+      assert.deepEqual(input.expected_mode, f.original.mode_token);
+      originalOperation = input.operation;
+      callback = `http://127.0.0.1:${input.redirect_port}/oauth/callback`;
+      const authorization = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+      authorization.search = new URLSearchParams({
+        client_id: 'synthetic-client.apps.googleusercontent.com', redirect_uri: callback,
+        response_type: 'code', scope: fixtureScope, access_type: 'offline', prompt: 'consent',
+        state, code_challenge: 'b'.repeat(43), code_challenge_method: 'S256',
+      }).toString();
+      observe('consent-required');
+      report.consent = {authorization_url: authorization.href, expires_at_unix_seconds: Math.floor(Date.now() / 1000) + 600};
+    } else if (input.action === 'finish-consent') {
+      assert.deepEqual(input, {control_version: 1, action: 'finish-consent', operation: originalOperation,
+        state, code: 'one-synthetic-code'});
+      if (!isolated) f.original.slot = {kind: 'present', sha256: hash('tablet-owned-fixture'), metadata_sha256: hash('metadata'),
+        binding_sha256: hash('tablet-binding'), collection: id(9)};
+      if (loseFinish) throw Error('Synthetic lost Finish reply');
+      verified();
+    } else if (input.action === 'cancel-consent') {
+      assert.equal(input.operation, originalOperation);
+      observe('cancelled');
+    } else {
+      assert.deepEqual(input.expected_mode, f.original.mode_token);
+      if (f.original.slot.kind === 'present') verified();
+      else observe('not-connected');
+    }
+    return {contract_version: 1, status: 'observed', observation: structuredClone(f.observer.lastObservation),
+      local_mode_raw: {status: 'reported', stdout_base64: Buffer.from(JSON.stringify(report) + '\n').toString('base64')}};
+  };
+  return {...f, actions, async callback(wrongState = false) {
+    assert.ok(callback, 'Tablet did not receive a loopback port');
+    const url = new URL(callback);
+    url.search = new URLSearchParams({state: wrongState ? 'c'.repeat(64) : state, code: 'one-synthetic-code'}).toString();
+    const response = await fetch(url);
+    await response.body.cancel();
+    return response.status;
+  }};
+}

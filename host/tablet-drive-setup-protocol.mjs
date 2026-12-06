@@ -5,7 +5,8 @@ import {parseDriveBegin, unavailableDrive} from './drive-protocol.mjs';
 const keys = value => value && typeof value === 'object' && !Array.isArray(value) ? Object.keys(value).sort().join() : '';
 const refuse = () => { throw Error('Tablet Drive setup refused'); };
 const states = new Set(['none', 'authorizing', 'ready', 'verified', 'observed', 'unchanged', 'unknown',
-  'unresolved', 'cancelled', 'unavailable', 'busy', 'refused', 'expired', 'capacity', 'unsupported', 'invalidated', 'recovery-required']);
+  'unresolved', 'cancelled', 'unavailable', 'busy', 'refused', 'expired', 'capacity', 'unsupported', 'invalidated', 'recovery-required',
+  'status-verified', 'not-connected', 'authorization-required', 'finish-unconfirmed']);
 const same = (left, right) => left && right && left.connection_id === right.connection_id && left.boot_id === right.boot_id;
 const bytes = value => new TextEncoder().encode(JSON.stringify(value)).length;
 
@@ -16,8 +17,10 @@ export function parseTabletDriveSetupRequest(value) {
   } else if (value.action === 'cancel') {
     if (keys(value) !== 'action,reference' || !digest(value.reference)) refuse();
   } else {
-    if (!['begin', 'poll', 'confirm', 'check'].includes(value.action) || !digest(value.connection_id) || !uuid(value.boot_id)) refuse();
-    if (value.action === 'begin') {
+    if (!['begin', 'poll', 'confirm', 'check', 'check-connection'].includes(value.action) || !digest(value.connection_id) || !uuid(value.boot_id)) refuse();
+    if (value.action === 'check-connection') {
+      if (keys(value) !== 'action,boot_id,connection_id') refuse();
+    } else if (value.action === 'begin') {
       if (keys(value) !== 'action,boot_id,connection_id,intent' || !['connect', 'remove'].includes(value.intent)) refuse();
     } else if (keys(value) !== 'action,boot_id,connection_id,reference' || !digest(value.reference)) refuse();
   }
@@ -29,11 +32,30 @@ export function parseTabletDriveSetupResult(value, request) {
   validateResult({contract_version: value.contract_version, status: value.status, observation: value.observation});
   if (value.status === 'observed' && !same(value.observation, request)) refuse();
   const setup = value.tablet_drive;
-  if (keys(setup) !== 'account,authorizationUrl,installed,intent,mode,reference,retained,state' || !states.has(setup.state) ||
+  const expected = 'account,authorizationUrl,' + (setup?.state === 'status-verified' ? 'connection,' : '') +
+    'installed,intent,mode,reference,retained,state';
+  if (keys(setup) !== expected || !states.has(setup.state) ||
       setup.reference !== null && !digest(setup.reference) || setup.intent !== null && !['connect', 'remove'].includes(setup.intent) ||
       setup.installed !== null && typeof setup.installed !== 'boolean' || setup.mode !== null && !['local-only', 'isolated-backup'].includes(setup.mode)) refuse();
   if (setup.account !== null && (keys(setup.account) !== 'label' || typeof setup.account.label !== 'string' ||
       !setup.account.label.length || setup.account.label.length > 320 || /[\x00-\x1f\x7f]/.test(setup.account.label))) refuse();
+  if (setup.state === 'status-verified') {
+    const connection = setup.connection;
+    const label = connection?.account_label;
+    const backup = connection?.backup;
+    const last = backup?.latest_verified;
+    const reports = ['disabled', 'discovering', 'pending', 'current', 'recovery-required',
+      'authorization-required', 'retry-later', 'unsupported-or-corrupt', 'joining', 'committed-not-applied', 'incomplete-media'];
+    if (keys(connection) !== 'account_label,account_verified,backup' || connection.account_verified !== true || setup.installed !== true ||
+        (setup.account?.label ?? null) !== label || keys(backup) !== 'last_reported_status,latest_verified,mode' ||
+        backup.mode !== setup.mode || backup.last_reported_status !== null && !reports.includes(backup.last_reported_status) ||
+        setup.mode === 'local-only' && (last !== null || backup.last_reported_status !== null)) refuse();
+    if (last !== null && (keys(last) !== 'complete_media,marker_sha256,verified_at_unix_seconds' ||
+        typeof last.complete_media !== 'boolean' || !digest(last.marker_sha256) ||
+        !Number.isSafeInteger(last.verified_at_unix_seconds) || last.verified_at_unix_seconds < 1 ||
+        last.verified_at_unix_seconds > 8640000000000)) refuse();
+  }
+  if (setup.state === 'not-connected' && setup.installed !== false) refuse();
   if (setup.authorizationUrl !== null) {
     if (setup.state !== 'authorizing' || typeof setup.authorizationUrl !== 'string' || setup.authorizationUrl.length > 4096) refuse();
     parseDriveBegin({state: {...unavailableDrive(), status: 'connecting', error: null}, authorizationUrl: setup.authorizationUrl});
@@ -45,11 +67,13 @@ export function parseTabletDriveSetupResult(value, request) {
         !digest(retained.connection_id) || !uuid(retained.boot_id) || typeof retained.status_available !== 'boolean' || references.has(retained.reference)) refuse();
     references.add(retained.reference);
   }
-  if (['authorizing', 'ready', 'verified', 'observed', 'unchanged'].includes(setup.state) &&
+  if (['authorizing', 'ready', 'verified', 'observed', 'unchanged', 'status-verified', 'not-connected'].includes(setup.state) &&
       (!setup.reference || !setup.intent || setup.installed === null || !setup.mode || value.status !== 'observed')) refuse();
   if (['unknown', 'unresolved'].includes(setup.state) && (!setup.reference || !references.has(setup.reference))) refuse();
   if (setup.state === 'ready' && references.has(setup.reference)) refuse();
   if (request.reference && setup.reference !== null && setup.reference !== request.reference) refuse();
+  if (['status-verified', 'not-connected'].includes(setup.state) &&
+      (!['poll', 'check-connection'].includes(request.action) || setup.intent !== 'connect')) refuse();
   if (request.action === 'retained' && (setup.state !== 'none' || setup.reference !== null || value.status !== 'unconfigured')) refuse();
   return value;
 }

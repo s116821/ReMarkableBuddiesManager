@@ -571,7 +571,7 @@
     @if (app.drive().status === 'unavailable') {
       <p class="text-sm text-muted">Buddy connects to Google Drive from your tablet.</p>
       @if (app.connection().status === 'observed') {
-        <p class="mt-3 font-semibold" role="status" data-testid="drive-status">Google Drive connection status is unavailable for this tablet.</p>
+        <p class="mt-3 font-semibold" role="status" data-testid="drive-status">Check the tablet’s Google Drive connection below.</p>
       } @else {
         <p class="mt-3 font-semibold" role="status" data-testid="drive-status">Reconnect your tablet to check its Google Drive connection.</p>
         <button type="button" class="text-link" (click)="app.navigate('tablet')">Open Tablet →</button>
@@ -600,13 +600,28 @@
       <div class="mt-6 border-t pt-5" data-testid="tablet-drive-setup">
         <h3>Tablet connection</h3>
         <p class="my-3" role="status" data-testid="tablet-drive-status">{{ app.tabletDrive().status }}</p>
-        @if (app.drive().account) {
+        @if (app.drive().error === 'tablet-provider-required') {
+          <div class="flex flex-wrap gap-3">
+            <button class="ui-button ui-button-primary" type="button" (click)="app.setupTabletDrive('connect')" [disabled]="!app.canSetupTabletDrive() || ['authorizing', 'ready', 'finish-unconfirmed'].includes(app.tabletDrive().view?.state ?? '')">Connect this tablet…</button>
+            <button class="ui-button ui-button-secondary" type="button" (click)="app.checkTabletDriveConnection()" [disabled]="!app.canSetupTabletDrive() || ['authorizing', 'ready'].includes(app.tabletDrive().view?.state ?? '')">Check tablet’s Drive connection</button>
+            @if (app.tabletDrive().view?.state === 'authorizing') { <button class="ui-button ui-button-secondary" type="button" (click)="app.cancelTabletDrive()">Cancel tablet setup</button> }
+          </div>
+        } @else if (app.drive().account) {
           <div class="flex flex-wrap gap-3">
             <button class="ui-button ui-button-primary" type="button" (click)="app.setupTabletDrive('connect')" [disabled]="!app.canSetupTabletDrive() || app.tabletDrive().view?.state === 'authorizing' || app.tabletDrive().view?.state === 'ready'">Connect this tablet…</button>
             @if (app.tabletDrive().view) { <button class="ui-button ui-button-secondary" type="button" (click)="app.cancelTabletDrive()">Cancel tablet setup</button> }
           </div>
         }
         @if (app.tabletDrive().view; as setup) {
+          @if (setup.connection; as connection) {
+            @if (connection.account_label; as label) { <p class="mt-3 font-semibold break-words">{{ label }}</p> }
+            <dl class="mt-3 text-sm">
+              <div><dt>Last recorded backup status</dt><dd>{{ connection.backup.last_reported_status?.replaceAll('-', ' ') ?? 'No status reported' }}</dd></div>
+              @if (connection.backup.latest_verified; as latest) {
+                <div><dt>Last verified backup recorded by the tablet</dt><dd>{{ app.tabletDriveBackupTime(latest.verified_at_unix_seconds) }} · {{ latest.complete_media ? 'Complete media' : 'Media incomplete' }}</dd></div>
+              }
+            </dl>
+          }
           @if (app.host.kind === 'browser' && setup.authorizationUrl) { <a class="ui-button ui-button-primary mt-3 inline-block" [href]="setup.authorizationUrl" target="_blank" rel="noopener noreferrer">Continue tablet sign-in with Google</a> }
           @if (setup.state === 'ready') {
             <div class="my-4 rounded border p-4">
@@ -616,7 +631,7 @@
               <button class="ui-button ui-button-primary mt-3" type="button" (click)="app.confirmTabletDrive()" [disabled]="!app.canSetupTabletDrive()">{{ setup.intent === 'remove' ? 'Remove tablet connection' : 'Save tablet connection' }}</button>
             </div>
           }
-          @if (setup.state === 'verified' && setup.intent === 'connect') {
+          @if (['verified', 'status-verified'].includes(setup.state) && setup.intent === 'connect' && setup.mode === 'local-only') {
             <button class="ui-button ui-button-secondary mt-3" type="button" (click)="app.navigate('backup', 'setup')">Continue to backup setup</button>
           }
         }

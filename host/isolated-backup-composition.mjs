@@ -75,6 +75,7 @@ export function createIsolatedBackupComposition({hostRoot, store = new DriveStor
   };
 
   return Object.freeze({
+    tabletOwnsProvider,
     driveAuth,
     isolatedBackup,
     downloadSelection,
