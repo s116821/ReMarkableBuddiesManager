@@ -185,15 +185,17 @@ export class TabletDriveSetupHost {
 
   #stale(token, epoch) { return epoch !== this.#epoch || !this.io.owns(token); }
 
-  async #owned(setup, operation, handler) {
+  async #owned(setup, operation, handler, overallDeadline = Infinity) {
+    const now = this.now();
+    const deadline = Math.min(overallDeadline, now + this.budgetMs);
+    if (deadline - now < 1) return this.#value('unavailable');
     const token = this.io.acquire('tablet-drive-setup', setup.reference, operation);
     if (!token) return this.#value('busy', setup);
-    const deadline = this.now() + this.budgetMs;
     const active = {token, setup, buffers: []};
     this.#active = active;
     const timer = setTimeout(() => {
       if (this.io.owns(token)) { this.invalidate(); this.observer.cancel(); }
-    }, this.budgetMs);
+    }, deadline - now);
     try {
       this.beforeIO();
       return await handler(token, this.#epoch, deadline);
@@ -284,6 +286,7 @@ export class TabletDriveSetupHost {
     if (this.#records.size >= 8) return this.#value('capacity');
     if (this.#active) return this.#value('busy');
     this.invalidate();
+    const overallDeadline = this.now() + this.budgetMs;
     const setup = {reference: this.reference(), intent: request.intent, sample: structuredClone(this.observer.lastObservation),
       deadline: this.now() + 300000, state: 'inspecting', authorizationTaken: false};
     if (this.#records.has(setup.reference)) return this.#value('unavailable');
@@ -321,7 +324,7 @@ export class TabletDriveSetupHost {
     if (inspected) { if (this.#setup === setup) this.invalidate(); return inspected; }
     if (this.#setup !== setup) return this.#value('invalidated');
     if (request.intent === 'remove') return this.#value('ready', setup, true);
-    if (this.connectedConsent) return this.#beginConsent(setup);
+    if (this.connectedConsent) return this.#beginConsent(setup, overallDeadline);
     const epoch = this.#epoch;
     try {
       const pending = this.driveAuth.beginTabletAuthorization();
@@ -342,7 +345,11 @@ export class TabletDriveSetupHost {
     return report.outcome === 'conflict' ? 'refused' : 'unavailable';
   }
 
-  async #beginConsent(setup) {
+  async #beginConsent(setup, overallDeadline) {
+    if (overallDeadline - this.now() < 1) {
+      if (this.#setup === setup) this.invalidate();
+      return this.#value('unavailable');
+    }
     setup.operation = this.uuid();
     setup.listenAbort = new AbortController();
     const epoch = this.#epoch;
@@ -373,7 +380,7 @@ export class TabletDriveSetupHost {
         } catch (error) {
           return this.#value(error.unsupported ? 'unsupported' : 'unavailable');
         }
-      });
+      }, overallDeadline);
       if (this.#setup === setup && setup.state !== 'authorizing') this.invalidate();
       return result;
     } catch {

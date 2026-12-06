@@ -58,3 +58,20 @@ test('connected cancellation retires only the original tablet consent operation'
   assert.equal(host.ownsAuthorizationUrl(tablet_drive.authorizationUrl), false);
   assert.deepEqual(peer.actions, ['begin-consent', 'cancel-consent']);
 });
+
+test('connected preflight and consent creation share the wired deadline', async t => {
+  const peer = connectedDriveFixture();
+  const run = peer.observer.run.bind(peer.observer);
+  let time = 0;
+  peer.observer.run = async (action, envelope) => {
+    const report = await run(action, envelope);
+    if (envelope.selector === 'drive-credential') time = 999.9;
+    return report;
+  };
+  const host = new TabletDriveSetupHost({observer: peer.observer, connectedConsent: true, store: peer.store,
+    budgetMs: 1000, now: () => time});
+  t.after(() => host.dispose());
+  const {tablet_drive} = await host.request({action: 'begin', intent: 'connect', ...identity});
+  assert.equal(tablet_drive.state, 'unavailable');
+  assert.deepEqual(peer.actions, []);
+});
