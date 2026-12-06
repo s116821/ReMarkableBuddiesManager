@@ -60,7 +60,7 @@ async function verify(page, setState, capture, release, waitRefresh, hostState) 
 // Electron collect its IPC reply channel and reject an otherwise pending read.
 let observationReads = 0;
 const observationPending=new Set();
-const helper = await startHelper({ root: path.resolve('dist/manager/browser'), observer: { observe: async () => ++observationReads === 1 ? ({ contract_version: 1, status: 'observed', observation: tablet }) : new Promise(resolve=>{observationPending.add(resolve);}), memoryQuery: respond, cancel: () => ({ contract_version: 1, status: 'cancelled', observation: null }) }, driveAuth: { dispose() {} } });
+const helper = await startHelper({ root: path.resolve('dist/manager/browser'), observer: { observe: async () => ++observationReads === 1 ? ({ contract_version: 1, status: 'observed', observation: tablet }) : new Promise(resolve=>{observationPending.add(resolve);}), memoryQuery: respond, cancel: () => ({ contract_version: 1, status: 'cancelled', observation: null }) } });
 const browser = await chromium.launch();
 try {
   const context = await browser.newContext(); await isolate(context, helper.origin); const page = await context.newPage(); await page.goto(helper.origin + '/preview/');

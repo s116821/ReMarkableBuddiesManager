@@ -7,7 +7,7 @@ configuration and data management remain REM-41/REM-42 work.
 See [wired observation setup and limits](docs/wired-observation.md) and
 [Windows USB setup](docs/wired-observation.md#windows-usb-setup).
 See [release-source preview](docs/release-source.md) and [shared Tailwind conventions](docs/styling.md).
-Google Drive [host sign-in setup and limits](docs/drive-auth.md) are independent of the tablet connection.
+Buddy owns its [Google Drive connection](docs/drive-auth.md) on the tablet.
 Developers can separately run [offline Vellum apk qualification](docs/vellum-verification.md).
 Its synthetic host evidence does not enable installation or qualify a tablet.
 The separate [original signed test-fixture observer](docs/signed-fixture-verification.md)
@@ -67,7 +67,7 @@ All fixture tags/remotes are temporary and local. CI checks both supported hosts
 
 ## Contribute and release
 
-Use scoped semantic PR titles, such as `feat(REM-21): add Manager foundation`.
+Use scoped semantic PR titles, such as `feat(backup): show the last connection check`.
 PR bodies contain only `# Summary` and concise bullets; put evidence in comments.
 Git history supplies the application version; no own package.json version is
 maintained. Ordinary developer builds remain visibly unofficial. Controlled CI

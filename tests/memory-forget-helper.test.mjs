@@ -12,7 +12,7 @@ const deferred=()=>{let resolve;const promise=new Promise(r=>{resolve=r;});retur
 test('actual helper shared-session clients reserve/claim once and deny malformed/origin/private inputs',async t=>{
  const root=await mkdtemp(path.join(os.tmpdir(),'manager-forget-helper-'));await writeFile(path.join(root,'index.html'),'<main>fixture</main>');t.after(()=>rm(root,{recursive:true,force:true}));
  const pending=deferred();const f=observer(async(selector,body)=>selector==='prepare-forget'?pending.promise:ack(selector,body.intent.operation));
- const helper=await startHelper({root,observer:f.host,driveAuth:{dispose(){}}});t.after(()=>helper.close());
+ const helper=await startHelper({root,observer:f.host});t.after(()=>helper.close());
  const initial=await fetch(helper.origin+'/preview/');const headers={Origin:helper.origin,Cookie:initial.headers.get('set-cookie').split(';')[0],'Content-Type':'application/json'};
  const send=(q,h=headers,suffix='')=>fetch(helper.origin+'/manager-memory-forget'+suffix,{method:'POST',headers:h,body:typeof q==='string'?q:JSON.stringify(q)});
  for(const h of [{...headers,Origin:'https://untrusted.invalid'},{...headers,Cookie:''},{...headers,'Content-Type':'text/plain'}])assert.equal((await send({action:'status'},h)).status,403);
@@ -46,7 +46,7 @@ test('controller serializes stop completion before allowing another receipt/stat
 
 test('actual helper refuses preparation invalidated during its second public validation before output',async t=>{
  const root=await mkdtemp(path.join(os.tmpdir(),'manager-forget-bridge-'));await writeFile(path.join(root,'index.html'),'<main>fixture</main>');t.after(()=>rm(root,{recursive:true,force:true}));
- const fixture=await prepared();const f=observer(async(selector,body)=>{assert.equal(selector,'prepare-forget');const report=structuredClone(fixture);report.data.intent.operation=body.operation;return report;});const helper=await startHelper({root,observer:f.host,driveAuth:{dispose(){}}});t.after(()=>helper.close());
+ const fixture=await prepared();const f=observer(async(selector,body)=>{assert.equal(selector,'prepare-forget');const report=structuredClone(fixture);report.data.intent.operation=body.operation;return report;});const helper=await startHelper({root,observer:f.host});t.after(()=>helper.close());
  const initial=await fetch(helper.origin+'/preview/');const headers={Origin:helper.origin,Cookie:initial.headers.get('set-cookie').split(';')[0],'Content-Type':'application/json'};
  await fetch(helper.origin+'/manager-host',{method:'POST',headers,body:'{"action":"observe"}'});
  const pause=deferred(),release=deferred(),original=globalThis.crypto.subtle.digest;let sha1=0;
