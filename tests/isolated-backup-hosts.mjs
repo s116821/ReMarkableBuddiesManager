@@ -473,7 +473,7 @@ async function verifyPackagedBrowser(executablePath, env) {
         const response = await fetch('/manager-isolated-backup', {method: 'POST',
           headers: {'Content-Type': 'application/json'}, body: JSON.stringify({version: 1, action: 'status', operation})});
         return (await response.json()).status;
-      }, pending.operation)).toBe('unqualified');
+      }, pending.operation)).toBe('unavailable');
       const control = await installSyntheticDrive(app);
       await page.reload();
       await verify(page, control);
