@@ -46,7 +46,7 @@ test('actual fixed child identity IO sanitizes malformed output, bounds response
 });
 
 test('actual helper fixed runtime action refuses extra command/path and remote origin before dispatch',async t=>{
- let calls=0;const helper=await startHelper({root:path.resolve('dist/manager/browser'),observer:{cancel(){},inspectRuntime:async()=>{calls++;return reply(identity());}},driveAuth:{dispose(){}}});t.after(()=>helper.close());
+ let calls=0;const helper=await startHelper({root:path.resolve('dist/manager/browser'),observer:{cancel(){},inspectRuntime:async()=>{calls++;return reply(identity());}}});t.after(()=>helper.close());
  const initial=await fetch(helper.origin+'/preview/');const cookie=initial.headers.get('set-cookie').split(';')[0];const headers={Origin:helper.origin,Cookie:cookie,'Content-Type':'application/json'};
  const send=(body,h=headers)=>fetch(helper.origin+'/manager-host',{method:'POST',headers:h,body:JSON.stringify(body)});
  assert.equal((await send({action:'inspect-runtime',path:'/arbitrary'})).status,400);assert.equal((await send({action:'inspect-runtime'},{...headers,Origin:'https://untrusted.invalid'})).status,403);assert.equal(calls,0);

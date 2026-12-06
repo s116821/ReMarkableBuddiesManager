@@ -69,6 +69,28 @@ def inventory_query(rows):
 
 
 class WindowsFixtures(unittest.TestCase):
+    def test_usb_start_failure_requires_a_present_matching_device_with_code_10(self):
+        windows = w.Windows.__new__(w.Windows)
+        windows.locate = Mock(return_value=0)
+        for flags, code, expected in [(w.DN_HAS_PROBLEM, 10, True), (w.DN_HAS_PROBLEM, 22, False), (0, 10, False)]:
+            def status(flags_out, code_out, node, options):
+                ctypes.cast(flags_out, ctypes.POINTER(w.U32))[0] = flags
+                ctypes.cast(code_out, ctypes.POINTER(w.U32))[0] = code
+                return 0
+            windows.status = status
+            with self.subTest(flags=flags, code=code):
+                self.assertEqual(windows.usb_failed_to_start(CONFIG), expected)
+                self.assertEqual(windows.locate.call_args.args[1:], (CONFIG['usb_instance'], 0))
+        windows.status = Mock(return_value=1)
+        self.assertFalse(windows.usb_failed_to_start(CONFIG))
+        windows.status.reset_mock()
+        windows.locate.return_value = 1
+        self.assertFalse(windows.usb_failed_to_start(CONFIG))
+        windows.status.assert_not_called()
+        windows.locate.reset_mock()
+        self.assertFalse(windows.usb_failed_to_start(dict(CONFIG, usb_product='1234')))
+        windows.locate.assert_not_called()
+
     def test_com_inventory_fresh_exact_query_and_lossless_types(self):
         row = dict(ADAPTER, NetLuid=str(2**64 - 1), PnPDeviceID=None, PermanentAddress=None)
         query, calls = inventory_query([row])

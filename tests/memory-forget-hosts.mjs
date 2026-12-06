@@ -52,7 +52,7 @@ async function verify(page,setMode,capture,release,waitDispatch,prepareInitial=b
 }
 const observed={contract_version:1,status:'observed',observation:tablet};
 const observer={lastObservation:tablet,cancel(){return {contract_version:1,status:'cancelled',observation:null};},async observe(){this.lastObservation=structuredClone(tablet);return structuredClone(observed);},async memoryQuery(){return queryReply(query());},async inspectMemory(q){return reduceMemoryInspectionResult(privateInspection(inspectionReport()),q,validateResult);},async run(action,q){assert.equal(action,'memory-forget');return rawReply(await fixtureResponse(q.selector,JSON.parse(Buffer.from(q.input_base64,'base64'))));}};
-const helper=await startHelper({root:path.resolve(packaged?'dist/manager/browser':'test-results/development/browser'),observer,driveAuth:{dispose(){},status:async()=>({contract_version:1,status:'unconfigured',account:null,checkedAt:null,error:null,authorizationId:null,backupReady:false})},downloads:{dispose(){},request:async()=>{throw Error('fixture unavailable');}}});
+const helper=await startHelper({root:path.resolve(packaged?'dist/manager/browser':'test-results/development/browser'),observer,downloads:{dispose(){},request:async()=>{throw Error('fixture unavailable');}}});
 const browser=await chromium.launch();
 try{const context=await browser.newContext();await isolate(context,helper.origin);const page=await context.newPage();await page.addInitScript(()=>{
  // Trace only reader lifecycle, never response chunks or request contents.
@@ -124,9 +124,8 @@ try{
  const inspection=await reduceMemoryInspectionResult(privateInspection(inspectionReport()),{connection_id:tablet.connection_id,boot_id:tablet.boot_id,key},validateResult);
  const base=await prepared(undefined,key,true);
  await app.evaluate(({app},fixture)=>{
-  const require=process.mainModule.require.bind(process.mainModule),path=require('node:path');const root=app.isPackaged?path.join(process.resourcesPath,'host'):path.join(app.getAppPath(),'host');const {WiredObserver}=require(path.join(root,'observer.mjs'));const {DriveAuth}=require(path.join(root,'drive-auth.mjs'));
+  const require=process.mainModule.require.bind(process.mainModule),path=require('node:path');const root=app.isPackaged?path.join(process.resourcesPath,'host'):path.join(app.getAppPath(),'host');const {WiredObserver}=require(path.join(root,'observer.mjs'));
   globalThis.forgetMode='ack';globalThis.forgetCalls=[];
-  DriveAuth.prototype.status=async()=>({contract_version:1,status:'unconfigured',account:null,checkedAt:null,error:null,authorizationId:null,backupReady:false});
   WiredObserver.prototype.observe=async function(){this.lastObservation=structuredClone(fixture.tablet);return {contract_version:1,status:'observed',observation:this.lastObservation};};
   WiredObserver.prototype.memoryQuery=async()=>structuredClone(fixture.query);
   WiredObserver.prototype.inspectMemory=async()=>structuredClone(fixture.inspection);

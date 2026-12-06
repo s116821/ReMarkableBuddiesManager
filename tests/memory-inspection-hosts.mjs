@@ -62,8 +62,7 @@ async function verify(page, setState, capture, release) {
   assert.equal(await page.evaluate(() => typeof window.require), 'undefined'); assert.equal(await page.evaluate(() => typeof window.process), 'undefined');
 }
 const helper = await startHelper({ root: path.resolve(packaged ? 'dist/manager/browser' : 'test-results/development/browser'),
-  observer: { observe: async () => ({ contract_version: 1, status: 'observed', observation: tablet }), memoryQuery: async () => queryReply(query()), inspectMemory: respond, cancel: () => ({ contract_version: 1, status: 'cancelled', observation: null }) },
-  driveAuth: { dispose() {}, status: async () => ({ contract_version: 1, status: 'unconfigured', account: null, checkedAt: null, error: null, authorizationId: null, backupReady: false }) }, downloads: { dispose() {}, request: async () => { throw Error('Fixture unavailable'); } } });
+  observer: { observe: async () => ({ contract_version: 1, status: 'observed', observation: tablet }), memoryQuery: async () => queryReply(query()), inspectMemory: respond, cancel: () => ({ contract_version: 1, status: 'cancelled', observation: null }) }, downloads: { dispose() {}, request: async () => { throw Error('Fixture unavailable'); } } });
 const browser = await chromium.launch();
 try {
   const context = await browser.newContext(); await isolate(context, helper.origin); const page = await context.newPage(); await page.goto(helper.origin+'/preview/');

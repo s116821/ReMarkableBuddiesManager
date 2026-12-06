@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 import time
 
-from drive_store import checked_root, exclusive
+from private_receipt_storage import checked_root, exclusive
 from resident_package_recovery import (
     Activation, DIGEST, UUID, PackageRecovery, json_record, require, require_package_version,
 )

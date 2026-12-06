@@ -79,7 +79,7 @@ test('actual bounded child dispatch sends text only on stdin and sanitizes malfo
 });
 test('actual helper rejects origin/cookie/query/path/oversize/duplicate/invalidUTF8 before dispatch', async t => {
   let calls = 0, observed;
-  const helper = await startHelper({ root: path.resolve('dist/manager/browser'), observer: { cancel() {}, memoryQuery: async q => { calls++; observed = q; return reply(report()); } }, driveAuth: { dispose() {} } }); t.after(() => helper.close());
+  const helper = await startHelper({ root: path.resolve('dist/manager/browser'), observer: { cancel() {}, memoryQuery: async q => { calls++; observed = q; return reply(report()); } } }); t.after(() => helper.close());
   const initial = await fetch(helper.origin + '/preview/'); const cookie = initial.headers.get('set-cookie').split(';')[0];
   const headers = { Origin: helper.origin, Cookie: cookie, 'Content-Type': 'application/json' };
   const send = (body, h = headers, suffix = '') => fetch(helper.origin + '/manager-memory-query' + suffix, { method: 'POST', headers: h, body });

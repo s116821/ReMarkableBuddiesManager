@@ -43,7 +43,7 @@ async function verify(page,control,capture){
 }
 let lost=false;const fixture=localModeFixture({report:r=>lost?{...r,status:'failed',incomplete:true,data:{...r.data,receipt:null,receipt_status:null}}:r});
 fixture.observer.observe=async function(){this.lastObservation=structuredClone(tablet);return {contract_version:1,status:'observed',observation:this.lastObservation};};
-const helper=await startHelper({root:path.resolve(packaged?'dist/manager/browser':'test-results/development/browser'),observer:fixture.observer,driveAuth:{dispose(){},status:async()=>({contract_version:1,status:'unconfigured',account:null,checkedAt:null,error:null,authorizationId:null,backupReady:false})},downloads:{dispose(){},request:async()=>{throw Error('Synthetic unavailable');}}});
+const helper=await startHelper({root:path.resolve(packaged?'dist/manager/browser':'test-results/development/browser'),observer:fixture.observer,downloads:{dispose(){},request:async()=>{throw Error('Synthetic unavailable');}}});
 const browser=await chromium.launch();
 try{
  const context=await browser.newContext();await isolate(context,helper.origin);const page=await context.newPage();await page.goto(helper.origin+'/preview/');
@@ -58,9 +58,8 @@ try{
  const page=await app.firstWindow();await page.waitForLoadState('domcontentloaded');await isolate(app.context());
  await app.evaluate(({app},fixture)=>{
   const require=process.mainModule.require.bind(process.mainModule),path=require('node:path'),crypto=require('node:crypto'),root=app.isPackaged?path.join(process.resourcesPath,'host'):path.join(app.getAppPath(),'host');
-  const {WiredObserver}=require(path.join(root,'observer.mjs')),{DriveAuth}=require(path.join(root,'drive-auth.mjs'));
+  const {WiredObserver}=require(path.join(root,'observer.mjs'));
   globalThis.localModeCurrent=fixture.unconfigured;globalThis.localModeChoices=0;globalThis.localModeLost=false;
-  DriveAuth.prototype.status=async()=>({contract_version:1,status:'unconfigured',account:null,checkedAt:null,error:null,authorizationId:null,backupReady:false});
   WiredObserver.prototype.observe=async function(){this.lastObservation=structuredClone(fixture.tablet);return {contract_version:1,status:'observed',observation:this.lastObservation};};
   WiredObserver.prototype.run=async function(action,q){
    if(action!=='local-mode-choice')throw Error('Unexpected synthetic action');let report;

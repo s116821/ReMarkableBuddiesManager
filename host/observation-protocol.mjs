@@ -1,4 +1,4 @@
-export const statuses = new Set(['unconfigured', 'unsupported-host', 'disconnected', 'untrusted', 'authentication-required', 'timeout', 'cancelled', 'cable-lost', 'observation-unavailable', 'observed']);
+export const statuses = new Set(['unconfigured', 'unsupported-host', 'disconnected', 'usb-start-failed', 'untrusted', 'authentication-required', 'timeout', 'cancelled', 'cable-lost', 'observation-unavailable', 'observed']);
 export const result = (status, observation = null) => ({ contract_version: 1, status, observation });
 export function validateResult(value) {
   if (!value || value.contract_version !== 1 || !statuses.has(value.status) || Object.keys(value).sort().join() !== 'contract_version,observation,status') throw new Error('Invalid observation');
