@@ -18,6 +18,7 @@ const labels: Record<TabletDriveSetupState, string> = {
   unsupported: 'The installed Buddy does not support this setup.', invalidated: 'Setup changed or expired. Start again.',
   'recovery-required': 'The saved backup identity is unavailable. Reconnecting requires its original backup setup.',
   'status-verified': 'The tablet verified its Google Drive account.',
+  'status-observed': 'The tablet has saved Google Drive credentials. Provider connection was not checked.',
   'not-connected': 'The tablet has no saved Google Drive connection.',
   'authorization-required': 'The tablet says Google Drive needs new consent.',
   'finish-unconfirmed': 'The result could not be confirmed. Check the tablet’s Drive connection before trying again.',

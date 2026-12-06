@@ -261,8 +261,9 @@ async function verifyConnectedDrive(page, peer, desktop = false) {
   await readTabletFor(page, 'drive');
 
   await check.click();
-  await expect(status).toHaveText('The tablet verified its Google Drive account.');
-  await expect(page.getByText('Synthetic tablet account', {exact: true})).toBeVisible();
+  await expect(status).toHaveText('The tablet has saved Google Drive credentials. Provider connection was not checked.');
+  await expect(page.getByText('Synthetic tablet account', {exact: true})).toHaveCount(0);
+  await expect(page.getByText('Backup status recorded at', {exact: true})).toBeVisible();
   await expect(page.getByText('Last verified backup recorded by the tablet', {exact: true})).toBeVisible();
   await connect.click();
   await expect(status).toContainText('Finish signing in with Google');
@@ -272,6 +273,7 @@ async function verifyConnectedDrive(page, peer, desktop = false) {
   assert.equal(await peer.callback(true), 400);
   assert.equal(await peer.callback(), 200);
   await expect(status).toHaveText('The tablet verified its Google Drive account.');
+  await expect(page.getByText('Synthetic tablet account', {exact: true})).toBeVisible();
   assert.deepEqual(await peer.actions(), ['check-connection', 'begin-consent', 'finish-consent']);
   await disconnectFor(page, 'drive');
   await expect(page.getByTestId('drive-status')).toContainText('Reconnect your tablet');

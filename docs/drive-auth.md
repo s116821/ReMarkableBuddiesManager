@@ -21,8 +21,11 @@ After **Read tablet state**, use **Backup setup** to save Local-only if
 the tablet has no saved storage mode. Then select **Connect this tablet…**
 and complete Google consent in the browser. Buddy on the tablet opens the authorized grant
 and reports the account it verified. Use **Check tablet’s Drive connection**
-to observe its current account and the last backup status it recorded. This
-status does not run or schedule a new backup.
+to see whether the tablet has saved credentials and when it last recorded a
+backup status. This read works while supported Buddy installations are
+running. It does not check Google, refresh the credentials, or start a backup.
+Only a verified consent result identifies the account. Consent itself still
+requires access under the tablet’s ordinary storage maintenance rules.
 
 An installed Buddy build needs the tablet-owned Drive consent operation and
 its distribution’s Google registration. If consent is unavailable on the

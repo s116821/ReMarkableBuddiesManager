@@ -38,8 +38,11 @@ for (const loseFinish of [false, true]) {
       assert.equal(cancel.tablet_drive.state, 'finish-unconfirmed');
     }
     const readBack = (await host.request(check)).tablet_drive;
-    assert.equal(readBack.state, 'status-verified');
-    assert.equal(readBack.connection.account_label, 'Synthetic tablet account');
+    assert.equal(readBack.state, 'status-observed');
+    assert.equal(readBack.connection.account_verified, false);
+    assert.equal(readBack.connection.account_label, null);
+    assert.equal(peer.calls.filter(call => call.selector === 'inspect').length, 1,
+      'Only Begin inspects the mode token; Check sends one read-only status command');
     assert.equal(readBack.connection.backup.last_reported_status, null);
     assert.deepEqual(peer.actions, ['check-connection', 'begin-consent', 'finish-consent', 'check-connection']);
     assert.equal(peer.auth.takes, 0);

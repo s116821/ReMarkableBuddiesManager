@@ -140,10 +140,13 @@ class Transport(unittest.TestCase):
         current = dict(DRIVE_ORIGINAL, slot={'kind': 'present', 'sha256': 'e' * 64, 'metadata_sha256': 'f' * 64,
                     'binding_sha256': DRIVE_BINDING, 'collection': COLLECTION})
         connection = {'account_verified': True, 'account_label': 'Fixture account',
-                      'backup': {'mode': 'local-only', 'last_reported_status': None, 'latest_verified': None}}
+                      'backup': {'mode': 'local-only', 'last_reported_status': None,
+                                 'last_reported_at_unix_seconds': None, 'last_reported_age_seconds': None,
+                                 'latest_verified': None}}
         verified = dict(drive_report('finish-consent', 'verified', current), connection=connection)
-        check = dict(DRIVE_INSPECT, action='check-connection')
-        status = dict(verified, action='check-connection', operation=None)
+        check = {'control_version': 1, 'action': 'check-connection'}
+        status = dict(verified, action='check-connection', operation=None, outcome='observed',
+                      connection=dict(connection, account_verified=False, account_label=None))
         for body, report in [(begin, ready), (finish, verified), (check, status)]:
             raw = json.dumps(body).encode()
             reply = json.dumps(report).encode() + b'\n'
@@ -164,6 +167,10 @@ class Transport(unittest.TestCase):
                            q.drive_request(json.dumps(finish).encode()))
         with self.assertRaises(ValueError):
             q.drive_request(json.dumps(dict(finish, verifier='unapproved')).encode())
+        with self.assertRaises(ValueError):
+            q.drive_request(json.dumps(dict(check, expected_mode=ORIGINAL['expected'])).encode())
+        with self.assertRaises(ValueError):
+            q.drive_report(dict(status, connection=connection), q.drive_request(json.dumps(check).encode()))
 
     def test_drive_request_bounds_and_rejected_shape_precede_inspection(self):
         credential = drive_credential()

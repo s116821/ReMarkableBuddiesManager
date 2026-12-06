@@ -6,13 +6,14 @@ export type TabletDriveSetupRequest = {action: 'retained'} | {action: 'cancel'; 
   ({action: 'poll' | 'confirm' | 'check'; reference: string} & TabletDriveIdentity);
 export type TabletDriveSetupState = 'none' | 'authorizing' | 'ready' | 'verified' | 'observed' | 'unchanged' |
   'unknown' | 'unresolved' | 'cancelled' | 'unavailable' | 'busy' | 'refused' | 'expired' | 'capacity' | 'unsupported' | 'invalidated' | 'recovery-required' |
-  'status-verified' | 'not-connected' | 'authorization-required' | 'finish-unconfirmed';
+  'status-verified' | 'status-observed' | 'not-connected' | 'authorization-required' | 'finish-unconfirmed';
 export type TabletDriveRetained = TabletDriveIdentity & {reference: string; status_available: boolean};
 export interface TabletDriveSetupView {
   state: TabletDriveSetupState; reference: string | null; intent: 'connect' | 'remove' | null;
   account: {label: string} | null; installed: boolean | null; mode: 'local-only' | 'isolated-backup' | null;
-  connection?: {account_verified: true; account_label: string | null; backup: {
+  connection?: {account_verified: boolean; account_label: string | null; backup: {
     mode: 'local-only' | 'isolated-backup'; last_reported_status: string | null;
+    last_reported_at_unix_seconds: number | null; last_reported_age_seconds: number | null;
     latest_verified: {marker_sha256: string; complete_media: boolean; verified_at_unix_seconds: number} | null;
   }};
   authorizationUrl: string | null; retained: TabletDriveRetained[];

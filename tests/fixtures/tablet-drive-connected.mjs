@@ -20,14 +20,16 @@ export function connectedDriveFixture({loseFinish = false, isolated = false} = {
     const report = {report_version: 1, action: input.action, operation: input.operation ?? null,
       current: null, outcome: 'unavailable', disk_readback_verified: false};
     const observe = outcome => Object.assign(report, {outcome, current: structuredClone(f.original), disk_readback_verified: true});
-    const verified = () => {
-      observe('verified');
+    const stateReport = providerVerified => {
+      observe(providerVerified ? 'verified' : 'observed');
       report.connection = {
-        account_verified: true, account_label: 'Synthetic tablet account',
+        account_verified: providerVerified, account_label: providerVerified ? 'Synthetic tablet account' : null,
         backup: isolated ? {
           mode: 'isolated-backup', last_reported_status: 'current',
+          last_reported_at_unix_seconds: 1800000010, last_reported_age_seconds: 120,
           latest_verified: {marker_sha256: hash('example-backup'), complete_media: true, verified_at_unix_seconds: 1800000000},
-        } : {mode: 'local-only', last_reported_status: null, latest_verified: null},
+        } : {mode: 'local-only', last_reported_status: null, last_reported_at_unix_seconds: null,
+          last_reported_age_seconds: null, latest_verified: null},
       };
     };
     actions.push(input.action);
@@ -50,13 +52,13 @@ export function connectedDriveFixture({loseFinish = false, isolated = false} = {
       if (!isolated) f.original.slot = {kind: 'present', sha256: hash('tablet-owned-fixture'), metadata_sha256: hash('metadata'),
         binding_sha256: hash('tablet-binding'), collection: id(9)};
       if (loseFinish) throw Error('Synthetic lost Finish reply');
-      verified();
+      stateReport(true);
     } else if (input.action === 'cancel-consent') {
       assert.equal(input.operation, originalOperation);
       observe('cancelled');
     } else {
-      assert.deepEqual(input.expected_mode, f.original.mode_token);
-      if (f.original.slot.kind === 'present') verified();
+      assert.deepEqual(input, {control_version: 1, action: 'check-connection'});
+      if (f.original.slot.kind === 'present') stateReport(false);
       else observe('not-connected');
     }
     return {contract_version: 1, status: 'observed', observation: structuredClone(f.observer.lastObservation),

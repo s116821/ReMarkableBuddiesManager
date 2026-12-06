@@ -617,6 +617,9 @@
             @if (connection.account_label; as label) { <p class="mt-3 font-semibold break-words">{{ label }}</p> }
             <dl class="mt-3 text-sm">
               <div><dt>Last recorded backup status</dt><dd>{{ connection.backup.last_reported_status?.replaceAll('-', ' ') ?? 'No status reported' }}</dd></div>
+              @if (connection.backup.last_reported_at_unix_seconds !== null) {
+                <div><dt>Backup status recorded at</dt><dd>{{ app.tabletDriveBackupTime(connection.backup.last_reported_at_unix_seconds) }}</dd></div>
+              }
               @if (connection.backup.latest_verified; as latest) {
                 <div><dt>Last verified backup recorded by the tablet</dt><dd>{{ app.tabletDriveBackupTime(latest.verified_at_unix_seconds) }} · {{ latest.complete_media ? 'Complete media' : 'Media incomplete' }}</dd></div>
               }

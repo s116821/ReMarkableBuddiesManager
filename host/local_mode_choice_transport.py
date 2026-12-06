@@ -25,11 +25,11 @@ DRIVE_CONSENT_FIELDS = {
     'begin-consent': 'operation expected_mode redirect_port',
     'finish-consent': 'operation state code',
     'cancel-consent': 'operation',
-    'check-connection': 'expected_mode',
+    'check-connection': '',
 }
 DRIVE_CONSENT_EVIDENCE = {
     'begin-consent': 'consent-required', 'finish-consent': 'verified',
-    'cancel-consent': 'cancelled', 'check-connection': 'verified',
+    'cancel-consent': 'cancelled', 'check-connection': 'observed',
 }
 BACKUP_STATES = ('disabled', 'discovering', 'pending', 'current', 'recovery-required',
                  'authorization-required', 'retry-later', 'unsupported-or-corrupt', 'joining',
@@ -238,19 +238,26 @@ def drive_consent_url(raw, port):
                 and re.fullmatch(r'[A-Za-z0-9_-]{43}', query.get('code_challenge', '')))
 
 
-def drive_connection(connection, current):
+def drive_connection(connection, current, provider_verified):
     exact(connection, 'account_verified account_label backup')
     label = connection['account_label']
-    drive_check(connection['account_verified'] is True and current['slot']['kind'] == 'present'
+    drive_check(connection['account_verified'] is provider_verified and current['slot']['kind'] == 'present'
+                and (provider_verified or label is None)
                 and (label is None or isinstance(label, str) and 0 < len(label.encode('utf-8')) <= 320
                      and label.strip() and not re.search(r'[\x00-\x1f\x7f-\x9f]', label)))
     backup = connection['backup']
-    exact(backup, 'mode last_reported_status latest_verified')
+    exact(backup, 'mode last_reported_status last_reported_at_unix_seconds last_reported_age_seconds latest_verified')
     status = backup['last_reported_status']
     latest = backup['latest_verified']
     drive_check(backup['mode'] == current['mode']['kind'] and (status is None or status in BACKUP_STATES))
+    reported_at, age = backup['last_reported_at_unix_seconds'], backup['last_reported_age_seconds']
+    if status is None:
+        drive_check(reported_at is None and age is None and latest is None)
+    else:
+        drive_check(type(reported_at) is int and 0 <= reported_at <= 8640000000000
+                    and (age is None or type(age) is int and 0 <= age < 2**53))
     if backup['mode'] == 'local-only':
-        drive_check(status is None and latest is None)
+        drive_check(status is None)
     if latest is not None:
         exact(latest, 'marker_sha256 complete_media verified_at_unix_seconds')
         timestamp = latest['verified_at_unix_seconds']
@@ -263,7 +270,7 @@ def drive_consent_report(report, expected):
     fields = 'report_version action operation outcome current disk_readback_verified'
     if outcome == 'consent-required':
         fields += ' consent'
-    if outcome == 'verified':
+    if outcome in ('verified', 'observed'):
         fields += ' connection'
     exact(report, fields)
     drive_check(type(report['report_version']) is int and report['report_version'] == 1)
@@ -293,8 +300,8 @@ def drive_consent_report(report, expected):
         expires = consent['expires_at_unix_seconds']
         drive_check(type(expires) is int and 0 < expires < 2**53)
         drive_consent_url(consent['authorization_url'], expected['redirect_port'])
-    if outcome == 'verified':
-        drive_connection(report['connection'], current)
+    if outcome in ('verified', 'observed'):
+        drive_connection(report['connection'], current, outcome == 'verified')
 
 
 def drive_report(report, expected):

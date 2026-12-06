@@ -16,7 +16,7 @@ const EVIDENCE = {
 };
 const CONSENT_EVIDENCE = {
   'begin-consent': 'consent-required', 'finish-consent': 'verified',
-  'cancel-consent': 'cancelled', 'check-connection': 'verified',
+  'cancel-consent': 'cancelled', 'check-connection': 'observed',
 };
 const BACKUP_STATES = ['disabled', 'discovering', 'pending', 'current', 'recovery-required',
   'authorization-required', 'retry-later', 'unsupported-or-corrupt', 'joining',
@@ -135,7 +135,7 @@ function requestContext(v) {
       'begin-consent': ['operation', 'expected_mode', 'redirect_port'],
       'finish-consent': ['operation', 'state', 'code'],
       'cancel-consent': ['operation'],
-      'check-connection': ['expected_mode'],
+      'check-connection': [],
     };
     exact(v, ['action', 'control_version', ...fields[action]]);
     check(v.control_version === 1);
@@ -192,16 +192,21 @@ function consentUrl(raw, port) {
   return url.href;
 }
 
-function connectionReport(value, current) {
+function connectionReport(value, current, providerVerified) {
   exact(value, ['account_verified', 'account_label', 'backup']);
-  check(value.account_verified === true && current.slot.kind === 'present');
+  check(value.account_verified === providerVerified && current.slot.kind === 'present' &&
+    (providerVerified || value.account_label === null));
   check(value.account_label === null || typeof value.account_label === 'string' &&
     Buffer.byteLength(value.account_label) <= 320 && value.account_label.trim() &&
     !/[\u0000-\u001f\u007f-\u009f]/.test(value.account_label));
   const backup = value.backup;
-  exact(backup, ['mode', 'last_reported_status', 'latest_verified']);
+  exact(backup, ['mode', 'last_reported_status', 'last_reported_at_unix_seconds', 'last_reported_age_seconds', 'latest_verified']);
   check(backup.mode === current.mode.kind && (backup.last_reported_status === null || BACKUP_STATES.includes(backup.last_reported_status)));
-  if (backup.mode === 'local-only') check(backup.last_reported_status === null && backup.latest_verified === null);
+  const reportedAt = backup.last_reported_at_unix_seconds, age = backup.last_reported_age_seconds;
+  if (backup.last_reported_status === null) check(reportedAt === null && age === null && backup.latest_verified === null);
+  else check(Number.isSafeInteger(reportedAt) && reportedAt >= 0 && reportedAt <= 8640000000000 &&
+    (age === null || Number.isSafeInteger(age) && age >= 0));
+  if (backup.mode === 'local-only') check(backup.last_reported_status === null);
   if (backup.latest_verified !== null) {
     const latest = backup.latest_verified;
     exact(latest, ['marker_sha256', 'complete_media', 'verified_at_unix_seconds']);
@@ -215,7 +220,7 @@ function parseConsentReport(report, expected) {
   const {action, operation, outcome, disk_readback_verified: verified} = report;
   const fields = ['report_version', 'action', 'operation', 'outcome', 'current', 'disk_readback_verified'];
   if (outcome === 'consent-required') fields.push('consent');
-  if (outcome === 'verified') fields.push('connection');
+  if (outcome === 'verified' || outcome === 'observed') fields.push('connection');
   exact(report, fields);
   check(report.report_version === 1);
   if (action === null) {
@@ -241,7 +246,9 @@ function parseConsentReport(report, expected) {
     check(Number.isSafeInteger(receipt.expires_at_unix_seconds) && receipt.expires_at_unix_seconds > 0);
     return {...report, current, consent: {...receipt, authorization_url: consentUrl(receipt.authorization_url, expected.redirect_port)}};
   }
-  if (outcome === 'verified') return {...report, current, connection: connectionReport(report.connection, current)};
+  if (outcome === 'verified' || outcome === 'observed') {
+    return {...report, current, connection: connectionReport(report.connection, current, outcome === 'verified')};
+  }
   return {...report, current};
 }
 
