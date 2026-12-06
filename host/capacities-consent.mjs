@@ -16,10 +16,6 @@ const TABLET_READ_MS = 13000;
 const TABLET_HANDOFF_MS = 62000;
 const CONSENT_MS = 300000;
 
-// A maintainer must record the verified REST client and registered redirect.
-// Google, MCP DCR and environment-supplied client IDs have no authority here.
-const REGISTRATION = null;
-
 const state = status => Object.freeze({ contract_version: 1, status });
 const connectionState = (status, connectionRef = null) => Object.freeze({contract_version: 1, status, connectionRef});
 const pendingRevocation = (report, operation = report.observed_operation_id) => report.phase === 'revocation-pending' &&
@@ -37,7 +33,9 @@ function parameters(fixture) {
   if (!fixture) {
     return { issuer: ISSUER, port: CALLBACK_PORT, lifetime: CONSENT_MS, requestMs: REQUEST_MS,
       readMs: TABLET_READ_MS, handoffMs: TABLET_HANDOFF_MS,
-      clientId: REGISTRATION?.redirectUri === CAPACITIES_REDIRECT ? REGISTRATION.clientId : null };
+      // Production consent requires a registered authorization request from the selected tablet.
+      // Existing tablet grant inspection and disconnect remain available independently.
+      clientId: null };
   }
   // Constructor-only CI seam. Real broker construction accepts no endpoint or redirect policy.
   const issuer = new URL(fixture.issuer);
@@ -70,7 +68,10 @@ function phase(abort, deadline, limit) {
   return { deadline: stop, signal: AbortSignal.any([abort, AbortSignal.timeout(remaining)]) };
 }
 
-async function metadata(issuer, signal) {
+async function fixtureMetadata(issuer, signal) {
+  const endpoint = new URL(issuer);
+  require(endpoint.origin === issuer && endpoint.protocol === 'http:' &&
+    endpoint.hostname === CALLBACK_HOST && endpoint.port);
   const response = await fetch(`${issuer}/.well-known/oauth-authorization-server`, {
     method: 'GET', headers: { accept: 'application/json' }, credentials: 'omit', redirect: 'error', signal
   });
@@ -243,7 +244,7 @@ export class CapacitiesConsent {
       require(this.#live(flow));
       flow.binding = originalBinding(observed, identities);
       const { signal } = phase(flow.abort.signal, flow.deadline, requestMs);
-      flow.metadata = await bounded(() => metadata(issuer, signal), signal);
+      flow.metadata = await bounded(() => fixtureMetadata(issuer, signal), signal);
       const challenge = await oauth.calculatePKCECodeChallenge(flow.verifier);
       require(this.#live(flow));
       flow.server = createServer({ maxHeaderSize: 8192 }, (req, res) => this.#callback(flow, req, res));

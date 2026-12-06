@@ -96,17 +96,30 @@ function wrongHost(url) {
   });
 }
 
-test('production broker has no registered client and performs no consent work', async () => {
-  let touched = false;
-  const attempt = () => { touched = true; };
+test('production consent waits for the tablet contract and existing tablet access can still be checked', async () => {
+  const attempt = () => assert.fail('Detached consent was attempted');
+  const grant_sha256 = 'c'.repeat(64);
+  const selected = {binding, space: randomUUID()};
   const broker = new CapacitiesConsent({
-    tablet: { capture: attempt, current: attempt, handoff: attempt, status: attempt },
-    openAuthorization: attempt
+    tablet: {
+      capture: attempt, current: attempt, handoff: attempt, status: attempt,
+      selectedConnection: async () => ({selected, report: {status: 'observed', phase: 'active', grant_sha256}}),
+      disconnectConnection: async (original, _options, claim) => {
+        assert.deepEqual(original, {...selected, revision: grant_sha256});
+        claim();
+        return {status: 'local-disabled'};
+      },
+    },
+    openAuthorization: attempt,
   });
-  assert.equal(CAPACITIES_REDIRECT, 'http://127.0.0.1:48761/oauth/capacities/callback');
-  assert.deepEqual(await broker.begin(), { contract_version: 1, status: 'unconfigured' });
-  assert.equal(touched, false);
-  broker.dispose();
+  try {
+    assert.equal(CAPACITIES_REDIRECT, 'http://127.0.0.1:48761/oauth/capacities/callback');
+    assert.deepEqual(await broker.begin(), {contract_version: 1, status: 'unconfigured'});
+    const observed = await broker.inspectConnection();
+    assert.equal(observed.status, 'active');
+    assert.match(observed.connectionRef, /^[a-f0-9]{32}$/);
+    assert.equal((await broker.disconnectConnection(observed.connectionRef)).status, 'local-disabled');
+  } finally { broker.dispose(); }
 });
 
 test('exact PKCE callback transfers code only once to the original tablet binding', async t => {

@@ -55,9 +55,10 @@ export async function verifyCapacitiesBrowser(root) {
     });
     await page.goto(helper.origin + '/preview/');
     await showPanel(page, 'product');
-    await expect(page.getByTestId('capacities-auth-status')).toContainText('ready to connect');
+    await expect(page.getByTestId('capacities-auth-status')).toContainText('Reconnect your tablet');
     await expect(page.getByTestId('capacities-connect')).toBeDisabled();
     await readTabletFor(page, 'product');
+    await expect(page.getByTestId('capacities-auth-status')).toContainText('ready to connect');
     await expect(page.getByTestId('capacities-connect')).toBeEnabled();
     const [popup] = await Promise.all([
       context.waitForEvent('page', {timeout: 5000}),

@@ -214,6 +214,7 @@ export class App implements OnDestroy {
       tablet.connection_id === confirmed.connection_id && tablet.boot_id === confirmed.boot_id;
   });
   readonly capacitiesMessage = computed(() => {
+    if (!this.connection().observation) return 'Reconnect your tablet to check its Capacities connection.';
     const state = this.capacities();
     const currentConnection = this.capacitiesConnectionMessage();
     if (state.status === 'connected' && currentConnection) return currentConnection;
@@ -236,6 +237,7 @@ export class App implements OnDestroy {
       tablet.boot_id === saved.tablet.boot_id ? saved.state : null;
   });
   readonly capacitiesConnectionMessage = computed(() => {
+    if (!this.connection().observation) return null;
     const pending = this.capacitiesConnectionPending();
     if (pending) return pending === 'inspect' ? 'Checking saved Capacities access…' : 'Disconnecting Capacities…';
     const status = this.capacitiesSelectedConnection()?.status;

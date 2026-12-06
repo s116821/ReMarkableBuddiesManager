@@ -63,7 +63,7 @@ app.whenReady().then(async () => {
   const hostRoot = app.isPackaged ? path.join(process.resourcesPath, 'host') : path.join(__dirname, '../host');
   const {createIsolatedBackupComposition} =
     await import(pathToFileURL(path.join(hostRoot, 'isolated-backup-composition.mjs')).href);
-  const backupComposition = createIsolatedBackupComposition({hostRoot});
+  const backupComposition = createIsolatedBackupComposition({hostRoot, tabletOwnsProvider: true});
   if (browserHelperMode) return runBrowserHelper(hostRoot, backupComposition);
   const { WiredObserver, validateResult } = await import(pathToFileURL(path.join(hostRoot, 'observer.mjs')).href);
   const { parseMemoryInspectionRequest, parseMemoryInspectionResult } = await import(pathToFileURL(path.join(hostRoot, 'memory-inspection.mjs')).href);
