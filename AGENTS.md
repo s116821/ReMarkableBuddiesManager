@@ -16,7 +16,7 @@ formatting may proceed locally.
 Keep scoped semantic PR titles, exactly `# Summary` plus concise bullets in PR
 bodies, and evidence in comments.
 Coordinate exact Docs/code heads and merge order with independent review and CI.
-Archive the linked specification once the implementation is verified.
+Sync the canonical specification and archive the completed OpenSpec change after verification.
 
 Keep the renderer sandboxed; expose narrow host capabilities only. Never add a
 Buddy admin API. Git tags remain the version authority. Reserve 1.0 for the
