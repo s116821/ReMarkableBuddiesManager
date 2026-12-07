@@ -282,6 +282,7 @@ def drive_consent_report(report, expected):
         return
     drive_check(action == expected['action'] and operation == expected['operation'])
     if (outcome in DRIVE_REFUSALS
+            or action == 'begin-consent' and outcome == 'recovery-required'
             or action in ('finish-consent', 'check-connection')
             and outcome in ('authorization-required', 'outcome-unknown')
             or action == 'cancel-consent' and outcome == 'no-pending-consent'):

@@ -230,6 +230,7 @@ function parseConsentReport(report, expected) {
   }
   check(action === expected.action && operation === expected.operation);
   const refusal = REFUSALS.includes(outcome) ||
+    action === 'begin-consent' && outcome === 'recovery-required' ||
     ['finish-consent', 'check-connection'].includes(action) && ['authorization-required', 'outcome-unknown'].includes(outcome) ||
     action === 'cancel-consent' && outcome === 'no-pending-consent';
   if (refusal) {

@@ -182,6 +182,26 @@ class Transport(unittest.TestCase):
                     result = q.execute(transport, q.request(json.dumps(packet).encode()))
                 self.assertEqual(result['_local_mode_raw'], {'status': expected, 'stdout_base64': None})
 
+    def test_drive_begin_round_trips_recovery_required_without_consent(self):
+        begin = dict(DRIVE_INSPECT, action='begin-consent', operation=BOOT, redirect_port=41351)
+        report = drive_report('begin-consent', 'recovery-required')
+        reply = json.dumps(report).encode() + b'\n'
+        transport, channel = self.channel(reply)
+        channel.eof_received, channel.closed = True, False
+        with patch.object(q.shared, 'inspect', return_value={'boot_id': BOOT}):
+            received = q.execute(transport, q.request(json.dumps(drive_input(begin)).encode()))
+        self.assertEqual(base64.b64decode(received['_local_mode_raw']['stdout_base64']), reply)
+        expected = q.drive_request(json.dumps(begin).encode())
+        for bad in (dict(report, operation=None), dict(report, current=DRIVE_ORIGINAL),
+                    dict(report, disk_readback_verified=True), dict(report, consent={})):
+            with self.assertRaises(ValueError):
+                q.drive_consent_report(bad, expected)
+        finish = {'control_version': 1, 'action': 'finish-consent', 'operation': BOOT,
+                  'state': 'a' * 64, 'code': 'fixture-code'}
+        with self.assertRaises(ValueError):
+            q.drive_consent_report(dict(report, action='finish-consent'),
+                                   q.drive_request(json.dumps(finish).encode()))
+
     def test_drive_request_bounds_and_rejected_shape_precede_inspection(self):
         credential = drive_credential()
         raw = json.dumps(credential).encode()

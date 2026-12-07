@@ -32,10 +32,10 @@ its distribution’s Google registration. If consent is unavailable on the
 selected tablet, use its supported release or keep using ordinary local
 archives. The previous Manager grant is unrelated to this setup.
 
-The tablet decides whether an isolated backup can reconnect. It needs the
-original saved tablet connection and rejects a different Google account.
-If the tablet no longer has that connection, a previous desktop grant
-cannot recover the original backup collection.
+The tablet decides whether an isolated backup can reconnect. If it kept the
+original backup identity when the grant was removed, reconnecting with the
+same Google account keeps that backup collection. Older profiles that lack
+this tablet record show recovery required before opening Google sign-in.
 
 If the consent response is lost after it reaches the tablet, use the explicit
 connection check before starting another attempt. The check reports the

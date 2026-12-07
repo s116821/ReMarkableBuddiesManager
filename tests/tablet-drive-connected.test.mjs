@@ -81,12 +81,12 @@ test('isolated backup reconnect asks the tablet even when legacy desktop binding
   assert.equal(peer.auth.takes, 0);
 });
 
-test('isolated backup with a missing tablet grant uses the tablet refusal', async t => {
+test('isolated backup without a retained tablet binding requires recovery', async t => {
   const peer = connectedDriveFixture({isolated: true, missingTabletGrant: true});
   const host = new TabletDriveSetupHost({observer: peer.observer, connectedConsent: true, store: peer.store});
   t.after(() => host.dispose());
   const {tablet_drive} = await host.request({action: 'begin', intent: 'connect', ...identity});
-  assert.equal(tablet_drive.state, 'refused');
+  assert.equal(tablet_drive.state, 'recovery-required');
   assert.equal(tablet_drive.authorizationUrl, null);
   assert.deepEqual(peer.actions, ['begin-consent']);
   assert.deepEqual(peer.calls.map(call => call.selector), ['inspect']);

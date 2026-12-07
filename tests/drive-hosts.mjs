@@ -265,20 +265,30 @@ async function verifyConnectedDrive(page, peer, desktop = false) {
   await expect(page.getByText('Synthetic tablet account', {exact: true})).toHaveCount(0);
   await expect(page.getByText('Backup status recorded at', {exact: true})).toBeVisible();
   await expect(page.getByText('Last verified backup recorded by the tablet', {exact: true})).toBeVisible();
+  const consent = page.getByRole('link', {name: 'Continue tablet sign-in with Google'});
+  await peer.removeGrant(false);
+  await connect.click();
+  await expect(status).toHaveText('The saved backup identity is unavailable. Reconnecting requires its original backup setup.');
+  await expect(consent).toHaveCount(0);
+  assert.deepEqual(await peer.actions(), ['check-connection', 'begin-consent']);
+
+  await disconnectFor(page, 'drive');
+  await peer.removeGrant(true);
+  await readTabletFor(page, 'drive');
   await connect.click();
   await expect(status).toContainText('Finish signing in with Google');
-  const consent = page.getByRole('link', {name: 'Continue tablet sign-in with Google'});
   if (desktop) await expect(consent).toHaveCount(0);
   else await expect(consent).toHaveAttribute('href', /^https:\/\/accounts\.google\.com\/o\/oauth2\/v2\/auth\?/);
   assert.equal(await peer.callback(true), 400);
   assert.equal(await peer.callback(), 200);
   await expect(status).toHaveText('The tablet verified its Google Drive account.');
   await expect(page.getByText('Synthetic tablet account', {exact: true})).toBeVisible();
-  assert.deepEqual(await peer.actions(), ['check-connection', 'begin-consent', 'finish-consent']);
+  assert.deepEqual(await peer.actions(), ['check-connection', 'begin-consent', 'begin-consent', 'finish-consent']);
+  await peer.verifyReconnected();
   await disconnectFor(page, 'drive');
   await expect(page.getByTestId('drive-status')).toContainText('Reconnect your tablet');
   await expect(page.getByText('Synthetic tablet account', {exact: true})).toHaveCount(0);
-  console.log(`${desktop ? 'Electron' : 'Browser'}: connected tablet consent and recorded backup status, one synthetic callback and no provider contact`);
+  console.log(`${desktop ? 'Electron' : 'Browser'}: tablet recovery required without consent, verified reconnect keeps the collection, and desktop bindings stay unchanged`);
 }
 
 let value = state('disconnected');
@@ -327,7 +337,7 @@ try {
     await isolate(context, connectedHelper.origin);
     const page = await context.newPage();
     await page.goto(connectedHelper.origin + '/preview/');
-    await verifyConnectedDrive(page, {callback: connectedPeer.callback, actions: () => connectedPeer.actions});
+    await verifyConnectedDrive(page, {...connectedPeer, actions: () => connectedPeer.actions});
   } finally { await realBrowser.close(); }
 } finally { await connectedHelper.close(); }
 const packaged = process.argv.includes('--packaged');
@@ -368,5 +378,7 @@ try {
   await verifyConnectedDrive(page, {
     callback: wrong => app.evaluate((_electron, wrong) => globalThis.connectedTabletDriveFixture.callback(wrong), wrong),
     actions: () => app.evaluate(() => globalThis.connectedTabletDriveFixture.actions),
+    removeGrant: retained => app.evaluate((_electron, retained) => globalThis.connectedTabletDriveFixture.removeGrant(retained), retained),
+    verifyReconnected: () => app.evaluate(() => globalThis.connectedTabletDriveFixture.verifyReconnected()),
   }, true);
 } finally { await app.close(); await rm(root, {recursive: true, force: true}); }

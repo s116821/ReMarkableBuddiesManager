@@ -15,7 +15,9 @@ export function connectedDriveFixture({loseFinish = false, isolated = false,
   }
   const run = f.observer.run.bind(f.observer);
   const actions = [];
-  let callback, originalOperation;
+  let callback, originalOperation, retainedSlot;
+  const installedSlot = structuredClone(f.original.slot);
+  const originalStore = structuredClone(f.store.value);
   const state = 'a'.repeat(64);
   f.observer.observe = async function () {
     return {contract_version: 1, status: 'observed', observation: structuredClone(this.lastObservation)};
@@ -44,8 +46,8 @@ export function connectedDriveFixture({loseFinish = false, isolated = false,
     assert.equal(input.control_version, 1);
     if (input.action === 'begin-consent') {
       assert.deepEqual(input.expected_mode, f.original.mode_token);
-      if (isolated && missingTabletGrant) {
-        report.outcome = 'conflict';
+      if (isolated && f.original.slot.kind === 'absent' && !retainedSlot) {
+        report.outcome = 'recovery-required';
       } else {
         originalOperation = input.operation;
         callback = `http://127.0.0.1:${input.redirect_port}/oauth/callback`;
@@ -64,7 +66,8 @@ export function connectedDriveFixture({loseFinish = false, isolated = false,
       if (wrongAccount) {
         report.outcome = 'conflict';
       } else {
-        if (!isolated) f.original.slot = {kind: 'present', sha256: hash('tablet-owned-fixture'), metadata_sha256: hash('metadata'),
+        if (retainedSlot) f.original.slot = {...retainedSlot, sha256: hash('renewed-tablet-grant')};
+        else if (!isolated) f.original.slot = {kind: 'present', sha256: hash('tablet-owned-fixture'), metadata_sha256: hash('metadata'),
           binding_sha256: hash('tablet-binding'), collection: id(9)};
         if (loseFinish) throw Error('Synthetic lost Finish reply');
         stateReport(true);
@@ -80,7 +83,18 @@ export function connectedDriveFixture({loseFinish = false, isolated = false,
     return {contract_version: 1, status: 'observed', observation: structuredClone(f.observer.lastObservation),
       local_mode_raw: {status: 'reported', stdout_base64: Buffer.from(JSON.stringify(report) + '\n').toString('base64')}};
   };
-  return {...f, actions, async callback(wrongState = false) {
+  return {...f, actions, removeGrant(retained) {
+    assert.equal(installedSlot.kind, 'present');
+    retainedSlot = retained ? installedSlot : null;
+    f.original.slot = {kind: 'absent'};
+  }, verifyReconnected() {
+    assert.equal(f.original.slot.kind, 'present');
+    assert.equal(f.original.slot.collection, installedSlot.collection);
+    assert.equal(f.original.slot.binding_sha256, installedSlot.binding_sha256);
+    assert.notEqual(f.original.slot.sha256, installedSlot.sha256);
+    assert.deepEqual(f.store.value, originalStore);
+    assert.equal(f.auth.takes, 0);
+  }, async callback(wrongState = false) {
     assert.ok(callback, 'Tablet did not receive a loopback port');
     const url = new URL(callback);
     url.search = new URLSearchParams({state: wrongState ? 'c'.repeat(64) : state, code: 'one-synthetic-code'}).toString();

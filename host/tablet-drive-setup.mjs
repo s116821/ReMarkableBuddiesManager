@@ -345,7 +345,7 @@ export class TabletDriveSetupHost {
   }
 
   #fromConsentOutcome(report) {
-    if (report.outcome === 'busy' || report.outcome === 'unsupported' || report.outcome === 'authorization-required') return report.outcome;
+    if (['busy', 'unsupported', 'authorization-required', 'recovery-required'].includes(report.outcome)) return report.outcome;
     return report.outcome === 'conflict' ? 'refused' : 'unavailable';
   }
 
