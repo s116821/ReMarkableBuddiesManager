@@ -199,7 +199,7 @@ export class IsolatedBackupHost {
   }
 
   async #inspect(attempt) {
-    const opened = this.#driveAuth.openBackupRead(attempt.controller.signal);
+    const opened = this.#driveAuth?.openBackupRead(attempt.controller.signal) ?? {status: 'unavailable'};
     if (opened.status !== 'qualified') return reply(opened.status, attempt.id);
     const {binding, signal: authority} = opened;
     const reader = new IsolatedBackupReader({binding});
@@ -232,11 +232,13 @@ export class IsolatedBackupHost {
     return this.#session.reader.readSelection(reference);
   }
 
-  canHandoff(operation, reference) {
+  canHandoff(operation, reference, format) {
     if (!this.isSelectionCurrent(operation, reference)) return false;
     const download = this.#download;
     return download?.operation === operation && download.reference === reference &&
-      !download.retirement && download.result.status === 'verified' && !download.handoff;
+      !download.retirement && download.result.status === 'verified' && !download.handoff &&
+      (format === undefined || (download.result.inspection.format ?? 1) === format &&
+        (format !== 6 || download.result.inspection.completeMedia));
   }
 
   takeVerifiedHandoff(operation, reference) {

@@ -164,6 +164,29 @@ def windows_private_writer(path, disposition, access):
                                 win32file.FILE_FLAG_OPEN_REPARSE_POINT, None)
 
 
+def create_private_root(root):
+    missing = []
+    for directory in (root, *root.parents):
+        if directory.exists():
+            break
+        missing.append(directory)
+    for directory in reversed(missing):
+        require(directory.parent.resolve(strict=True) == directory.parent)
+        try:
+            if sys.platform == 'win32':
+                import win32file
+                win32file.CreateDirectory(str(directory), windows_private_attributes())
+            elif sys.platform == 'linux':
+                directory.mkdir(mode=0o700)
+            else:
+                raise ValueError('unsupported-host')
+        except OSError as error:
+            if not isinstance(error, FileExistsError) and getattr(error, 'winerror', None) != 183:
+                raise
+        require(checked_root(directory) is not None)
+    return checked_root(root)
+
+
 def identity(raw):
     return hashlib.sha256(raw).hexdigest() if raw is not None else None
 
@@ -291,6 +314,8 @@ def retain(root, request):
     record = request['record']
     validate_original(record)
     root_identity = checked_root(root)
+    if root_identity is None and expected is None:
+        root_identity = create_private_root(root)
     require(root_identity is not None)
     with retention_writer(root / RETENTION_LOCK):
         require(checked_root(root) == root_identity)
@@ -361,6 +386,8 @@ def tablet_drive_operations(root, request):
     raw = compact(request['value']) + b'\n'
     proposed = tablet_drive_value(raw)
     root_identity = checked_root(root)
+    if root_identity is None and expected is None:
+        root_identity = create_private_root(root)
     require(root_identity is not None)
     with retention_writer(root / TABLET_DRIVE_LOCK):
         require(checked_root(root) == root_identity)
@@ -383,45 +410,7 @@ def operate(root, request):
         return retain(root, request)
     if operation in ('read-tablet-drive-operations', 'save-tablet-drive-operations'):
         return tablet_drive_operations(root, request)
-    require(operation in {'read-client', 'read-grant', 'save', 'disconnect'})
-    if operation.startswith('read-'):
-        require(set(request) == {'operation'})
-        raw = private_read(root, operation[5:])
-        return {'value': parse(raw) if raw is not None else None, 'digest': identity(raw)}
-    require(set(request) == ({'operation', 'client_digest', 'grant_digest', 'value'} if operation == 'save'
-                            else {'operation', 'client_digest', 'grant_digest'}))
-    root_identity = checked_root(root)
-    require(root_identity is not None)
-    # Cooperative cross-instance CAS is scoped to this fixed private directory.
-    lock_path = root / '.credential-operation.lock'
-    stage = root / ('.grant-' + uuid.uuid4().hex)
-    lock = exclusive(lock_path)
-    try:
-        require(identity(private_read(root, 'client')) == request['client_digest'] and
-                identity(private_read(root, 'grant')) == request['grant_digest'])
-        if operation == 'disconnect':
-            require(checked_root(root) == root_identity)
-            if request['grant_digest'] is not None:
-                (root / NAMES['grant']).unlink()
-            return {'committed': True, 'digest': None}
-        raw = (json.dumps(request['value'], ensure_ascii=True, sort_keys=True, separators=(',', ':')) + '\n').encode()
-        parse(raw)
-        with exclusive(stage) as stream:
-            stream.write(raw)
-            stream.flush()
-            os.fsync(stream.fileno())
-        require(checked_root(root) == root_identity and
-                identity(private_read(root, 'client')) == request['client_digest'] and
-                identity(private_read(root, 'grant')) == request['grant_digest'])
-        # Synchronous non-interleavable host save begins after the final generation guard.
-        os.replace(stage, root / NAMES['grant'])
-        require(identity(private_read(root, 'grant')) == identity(raw))
-        return {'committed': True, 'digest': identity(raw)}
-    finally:
-        lock.close()
-        if stage.exists():
-            stage.unlink()
-        lock_path.unlink()
+    raise ValueError('unsupported receipt operation')
 
 
 if __name__ == '__main__':

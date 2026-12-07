@@ -63,7 +63,7 @@ app.whenReady().then(async () => {
   const hostRoot = app.isPackaged ? path.join(process.resourcesPath, 'host') : path.join(__dirname, '../host');
   const {createIsolatedBackupComposition} =
     await import(pathToFileURL(path.join(hostRoot, 'isolated-backup-composition.mjs')).href);
-  const backupComposition = createIsolatedBackupComposition({hostRoot, tabletOwnsProvider: true});
+  const backupComposition = createIsolatedBackupComposition({hostRoot});
   if (browserHelperMode) return runBrowserHelper(hostRoot, backupComposition);
   const { WiredObserver, validateResult } = await import(pathToFileURL(path.join(hostRoot, 'observer.mjs')).href);
   const { parseMemoryInspectionRequest, parseMemoryInspectionResult } = await import(pathToFileURL(path.join(hostRoot, 'memory-inspection.mjs')).href);
@@ -146,13 +146,16 @@ app.whenReady().then(async () => {
   notebook=new NotebookArchiveHost({observer:rawObserver,io,beforeIO:()=>invalidatePeers(notebook)});
   handwriting=new HandwritingRecordsHost({observer:rawObserver,io,beforeIO:()=>invalidatePeers(handwriting)});
   localMode=new LocalModeChoiceHost({observer:rawObserver,io,beforeIO:()=>invalidatePeers(localMode)});
-  isolatedRoot=new IsolatedRootHost({observer:rawObserver,io,beforeIO:()=>invalidatePeers(isolatedRoot)});
-  const {driveAuth, isolatedBackup} = backupComposition;
-  tabletDrive = new TabletDriveSetupHost({observer: rawObserver, driveAuth, io, beforeIO: () => invalidatePeers(tabletDrive)});
+  isolatedRoot=new IsolatedRootHost({observer:rawObserver,io,beforeIO:()=>invalidatePeers(isolatedRoot),
+    hasUnconfirmedBackup:connectionId=>localMode.hasUnconfirmedBackup(connectionId)});
+  const {store, isolatedBackup} = backupComposition;
+  tabletDrive = new TabletDriveSetupHost({observer: rawObserver, store, connectedConsent: true, io, beforeIO: () => invalidatePeers(tabletDrive)});
   const {IsolatedBackupPreferences, isManagerMainFrame, watchBackupDocument,
     registerIsolatedBackupHandler, registerPortableConfigurationHandler} =
     await import(pathToFileURL(path.join(hostRoot, 'isolated-backup-preferences.mjs')).href);
-  const backupPreferences = new IsolatedBackupPreferences({composition: backupComposition, isolatedBackup, portable, observer: rawObserver, restore});
+  const backupPreferences = new IsolatedBackupPreferences({
+    composition: backupComposition, isolatedBackup, portable, observer: rawObserver, restore, notebookRestore,
+  });
   const { CapacitiesConsent } = await import(pathToFileURL(path.join(hostRoot, 'capacities-consent.mjs')).href);
   const { CapacitiesTablet } = await import(pathToFileURL(path.join(hostRoot, 'capacities-tablet.mjs')).href);
   const { CAPACITIES_ACTIONS, parseCapacitiesConnectionState, parseCapacitiesState, validCapacitiesConnectionRef } = await import(pathToFileURL(path.join(hostRoot, 'capacities-protocol.mjs')).href);
@@ -338,7 +341,7 @@ app.whenReady().then(async () => {
     if (!authorized(event, [])) { tabletDrive.invalidate(); throw Error('Tablet Drive caller changed'); }
     const result = parseTabletDriveSetupResult(tabletDrive.assertCurrent(value), request);
     const url = result.tablet_drive.authorizationUrl;
-    if (request.action === 'begin' && url && driveAuth.ownsAuthorizationUrl(url) && process.env.MANAGER_TEST !== '1') {
+    if (request.action === 'begin' && url && tabletDrive.ownsAuthorizationUrl(url) && process.env.MANAGER_TEST !== '1') {
       try { await shell.openExternal(url); }
       catch {
         await tabletDrive.request({action: 'cancel', reference: result.tablet_drive.reference});
@@ -347,19 +350,6 @@ app.whenReady().then(async () => {
       if (!authorized(event, [])) { tabletDrive.invalidate(); throw Error('Tablet Drive caller changed'); }
     }
     return tabletDrive.assertCurrent(result);
-  });
-  for (const action of ['status', 'begin', 'cancel', 'check', 'disconnect', 'revoke']) ipcMain.handle(`manager:drive:${action}`, async (event, ...args) => {
-    const allowed = action === 'revoke' ? args.length === 1 && typeof args[0] === 'string' && /^[a-f0-9]{64}$/.test(args[0]) : args.length === 0;
-    if (!allowed || !authorized(event, [])) throw new Error('Drive caller refused');
-    if (action !== 'begin') return action === 'revoke' ? driveAuth.revoke(args[0]) : driveAuth[action]();
-    const result = await driveAuth.begin();
-    if (result.authorizationUrl && driveAuth.ownsAuthorizationUrl(result.authorizationUrl)) {
-      if (process.env.MANAGER_TEST !== '1') {
-        try { await shell.openExternal(result.authorizationUrl); }
-        catch { driveAuth.cancel(); return { state: driveAuth.state, authorizationUrl: null }; }
-      }
-    }
-    return { state: result.state, authorizationUrl: null };
   });
   for (const action of CAPACITIES_ACTIONS) ipcMain.handle(`manager:capacities:${action}`, async (event, ...args) => {
     if (!authorized(event, args)) throw Error('Capacities caller refused');

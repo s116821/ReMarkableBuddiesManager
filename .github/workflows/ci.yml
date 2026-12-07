@@ -131,7 +131,6 @@ jobs:
         run: |
           python -m pip install -r host/requirements.txt
           python -m unittest discover -s tests/wired -v
-          python -m unittest discover -s tests/drive -v
           python -m unittest discover -s tests/personalization -v
           python -m unittest discover -s tests/first_configuration -v
           python -m unittest discover -s tests/runtime_identity -v
@@ -142,6 +141,7 @@ jobs:
           python -m unittest discover -s tests/portable_configuration -v
           python -m unittest discover -s tests/product_settings -v
           python -m unittest discover -s tests/local_mode_choice -v
+          python -m unittest discover -s tests/drive -v
           python -m unittest discover -s tests/model_settings -v
           python -m unittest discover -s tests/research_settings -v
           python -m unittest discover -s tests/memory_settings -v

@@ -38,7 +38,7 @@ export async function verifyNotebookRestoreUi(page,c,capture){
  const section=page.locator('section[aria-labelledby="notebook-restore-title"]'),field=section.locator('textarea'),status=page.getByTestId('notebook-restore-status');
  const preview=section.getByRole('button',{name:'Preview notebook restore',exact:true}),confirm=section.getByRole('button',{name:'Confirm notebook restore',exact:true});
  await field.fill(source);await preview.focus();await page.keyboard.press('Enter');await expect(status).toContainText('preview ready');await expect(field).toHaveValue('');
- await expect(section).toContainText('same existing local notebook store');
+ await expect(section).toContainText('add this tablet’s own Buddy archive to its existing notebook history');
  for(const width of [390,1280]){await page.setViewportSize({width,height:1200});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await capture(width,'notebook-restore');}
  const before=await c.snapshot();await confirm.click();await expect(status).toContainText('unconfirmed');await expect(confirm).toHaveCount(0);
  assert.equal((await c.snapshot()).calls,before.calls+1);

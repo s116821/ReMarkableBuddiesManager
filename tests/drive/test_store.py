@@ -10,12 +10,15 @@ import subprocess
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
-script = Path(__file__).resolve().parents[2] / 'host/drive_store.py'
-sys.path.insert(0, str(script.parent))
+repo = Path(__file__).resolve().parents[2]
+script = repo / 'tests/fixtures/detached_drive_store.py'
+sys.path.insert(0, str(repo / 'host'))
+import drive_store as receipt_store
 from wired_observer import Refusal
 
-spec = importlib.util.spec_from_file_location('drive_store', script)
+spec = importlib.util.spec_from_file_location('detached_drive_store', script)
 store = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(store)
 
@@ -60,6 +63,29 @@ def tablet_binding(entry):
 
 
 class Custody(unittest.TestCase):
+    def test_receipt_command_accepts_fresh_profiles_without_reading_desktop_grants(self):
+        root = self.parent / 'fresh'
+        for operation in ('read-client', 'read-grant', 'save', 'disconnect'):
+            with self.assertRaises(ValueError):
+                receipt_store.operate(self.root, {'operation': operation})
+        self.assertFalse(root.exists())
+        self.assertEqual(receipt_store.operate(root, {'operation': 'read-tablet-drive-operations'}),
+                         {'value': None, 'digest': None})
+        self.assertFalse(root.exists())
+        self.assertTrue(receipt_store.operate(root, {
+            'operation': 'save-tablet-drive-operations',
+            'expected_digest': None,
+            'value': {'version': 1, 'originals': [tablet_original()], 'bindings': []},
+        })['committed'])
+        isolated = self.parent / 'fresh-isolated'
+        self.assertTrue(receipt_store.operate(isolated, {
+            'operation': 'append-isolated-root-operation', 'expected_digest': None, 'record': original(),
+        })['committed'])
+        self.assertEqual({entry.name for entry in root.iterdir()},
+                         {'tablet-drive-operations.json', '.tablet-drive-operations.lock'})
+        self.assertEqual({entry.name for entry in isolated.iterdir()},
+                         {'isolated-root-operations.json', '.isolated-root-operations.lock'})
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix='manager-drive-custody-')
         self.parent = Path(self.temporary.name).resolve()
@@ -85,6 +111,34 @@ class Custody(unittest.TestCase):
 
     def save(self, value, previous=None):
         return store.operate(self.root, {'operation': 'save', 'client_digest': self.client, 'grant_digest': previous, 'value': value})
+
+    def test_distributed_client_preserves_private_precedence_and_rejects_drift(self):
+        resource = self.parent / 'google-drive-client-id'
+        fresh = self.parent / 'fresh' / 'drive-auth'
+        first_id = b'1234567890-synthetic.apps.googleusercontent.com'
+        with patch.object(store, 'PUBLIC_CLIENT', resource):
+            self.assertIsNone(store.credential_read(fresh, 'client'))
+            resource.write_bytes(first_id + b'\r\n')
+            record = store.operate(fresh, {'operation': 'read-client'})
+            self.assertEqual(record['value']['clientId'], first_id.decode())
+            self.assertIsNone(record['value']['clientSecret'])
+            request = {'operation': 'save', 'client_digest': record['digest'],
+                       'grant_digest': None, 'value': {'token': 'synthetic'}}
+            resource.write_bytes(b'1234567890-replacement.apps.googleusercontent.com')
+            with self.assertRaises(ValueError):
+                store.operate(fresh, request)
+            self.assertFalse(fresh.parent.exists())
+            for invalid in (b'', first_id + b'\n\n', b'{"client_secret":"synthetic"}', b'x' * 257):
+                resource.write_bytes(invalid)
+                with self.assertRaises(ValueError):
+                    store.credential_read(fresh, 'client')
+                self.assertEqual(store.operate(self.root, {'operation': 'read-client'})['digest'], self.client)
+            resource.write_bytes(first_id)
+            with store.exclusive(self.root / 'invalid-client') as stream:
+                stream.write(b'invalid private registration')
+            (self.root / 'invalid-client').replace(self.root / 'client.json')
+            with self.assertRaises(ValueError):
+                store.credential_read(self.root, 'client')
 
     def retained(self):
         return store.operate(self.root, {'operation': 'read-isolated-root-operations'})
@@ -298,7 +352,7 @@ class Custody(unittest.TestCase):
         next_request = {'operation': 'append-isolated-root-operation',
                         'record': original(2), 'expected_digest': first['digest']}
         holder = subprocess.Popen([sys.executable, '-I', '-B', '-c', code,
-                                   str(script.parent), str(self.root), str(ready), json.dumps(next_request)],
+                                   str(repo / 'host'), str(self.root), str(ready), json.dumps(next_request)],
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             deadline = time.monotonic() + 4

@@ -1,40 +1,15 @@
 import path from 'node:path';
-import {DriveAuth} from './drive-auth.mjs';
 import {DriveStore} from './drive-store.mjs';
 import {IsolatedBackupDownload} from './isolated-backup-download.mjs';
-import {createIsolatedBackupDrive} from './isolated-backup-drive.mjs';
 import {IsolatedBackupHost} from './isolated-backup-host.mjs';
 import {IsolatedBackupStaging} from './isolated-backup-staging.mjs';
 import {IsolatedBackupVerifier} from './isolated-backup-verifier.mjs';
 
-// The trusted host predicate owns evidence of publisher namespace visibility.
-// It receives the identity of this exact capture without the credentials.
-export function createQualifiedBackupReadFactory(acceptNamespace, createDrive = createIsolatedBackupDrive) {
-  return capture => {
-    if (typeof acceptNamespace !== 'function') return null;
-    let accepted;
-    try {
-      accepted = acceptNamespace(Object.freeze({
-        clientId: capture.registration.clientId,
-        permissionId: capture.grant.account.permissionId,
-        clientDigest: capture.clientDigest,
-        grantDigest: capture.grantDigest,
-      }));
-      // Refusal is synchronous even if a misconfigured predicate returns a promise.
-      if (accepted instanceof Promise) void accepted.catch(() => {});
-    } catch {
-      return null;
-    }
-    return accepted === true ? createDrive(capture) : null;
-  };
-}
-
 // Trusted host composition. Product entry points leave the read and stage
 // inputs absent until the applicable installed and namespace qualification.
 export function createIsolatedBackupComposition({hostRoot, store = new DriveStore(),
-  backupReadFactory = null, stagingParent = null, excludedRoots = [], tabletOwnsProvider = false}) {
-  const driveAuth = new DriveAuth({store, backupReadFactory, tabletOwnsProvider});
-  const coordinator = !tabletOwnsProvider && backupReadFactory && stagingParent ? new IsolatedBackupDownload({
+  driveAuth, stagingParent = null, excludedRoots = []}) {
+  const coordinator = driveAuth && stagingParent ? new IsolatedBackupDownload({
     staging: new IsolatedBackupStaging({python: store.python, parent: stagingParent,
       excludedRoots: [store.root, ...excludedRoots]}),
     verifier: new IsolatedBackupVerifier({resourceRoot: path.join(hostRoot, 'buddy-oracle'), python: store.python}),
@@ -75,6 +50,7 @@ export function createIsolatedBackupComposition({hostRoot, store = new DriveStor
   };
 
   return Object.freeze({
+    store,
     driveAuth,
     isolatedBackup,
     downloadSelection,
@@ -102,7 +78,7 @@ export function createIsolatedBackupComposition({hostRoot, store = new DriveStor
       if (!closing) {
         const completion = Promise.withResolvers();
         closing = completion.promise;
-        Promise.allSettled([isolatedBackup.dispose(), driveAuth.dispose(), coordinator?.dispose()])
+        Promise.allSettled([isolatedBackup.dispose(), driveAuth?.dispose(), coordinator?.dispose()])
           .then(results => {
             const failed = results.find(result => result.status === 'rejected');
             if (failed) completion.reject(failed.reason);

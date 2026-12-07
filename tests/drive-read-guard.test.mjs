@@ -5,9 +5,9 @@ import {lstat, mkdir, mkdtemp, realpath, rename, rmdir, unlink, writeFile, chmod
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import {DriveReadGuard} from '../host/drive-read-guard.mjs';
-import {DriveAuth, DRIVE_SCOPE} from '../host/drive-auth.mjs';
-import {DriveStore} from '../host/drive-store.mjs';
+import {DriveReadGuard} from './fixtures/drive-read-guard.mjs';
+import {DriveAuth, DRIVE_SCOPE} from './fixtures/detached-drive-auth.mjs';
+import {DriveStore} from './fixtures/detached-drive-store.mjs';
 
 const python = process.env.MANAGER_DRIVE_PYTHON ?? process.env.MANAGER_WIRED_PYTHON ??
   (process.platform === 'linux' ? '/usr/bin/python3' : null);

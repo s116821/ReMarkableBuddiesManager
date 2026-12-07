@@ -24,7 +24,7 @@ APK_VERSION = re.compile(r'[0-9][A-Za-z0-9._+]{0,84}-r[0-9]{1,8}')
 EXACT_FIRMWARE = re.compile(r'remarkable-os=([0-9]{1,8}(?:\.[0-9]{1,8}){3})-r[0-9]{1,8}')
 OWNED_COMMAND = '/usr/bin/env -i HOME=/home/root PATH=/opt/bin:/usr/bin:/bin REMARKABLE_BUDDIES_CONFIG=/home/root/.config/remarkable-buddies/config.json /opt/bin/reader-buddy --inspect-owned-data'
 COMMAND = 'uname -m; systemctl show reader-buddy.service --no-pager -p LoadState -p ActiveState -p SubState'
-STATUSES = {'unconfigured', 'unsupported-host', 'disconnected', 'untrusted', 'authentication-required',
+STATUSES = {'unconfigured', 'unsupported-host', 'disconnected', 'usb-start-failed', 'untrusted', 'authentication-required',
             'timeout', 'cancelled', 'cable-lost', 'observation-unavailable', 'observed'}
 
 
@@ -451,7 +451,11 @@ def main():
             except (OSError, ValueError, TypeError, KeyError):
                 raise Refusal('unconfigured') from None
             inspection_fn = inspect_owned if owned else inspect_observation
-            observation = windows_wired.observe(config, sys.modules[__name__], inspection=inspection_fn) if sys.platform == 'win32' else observe(config, inspection=inspection_fn)
+            if sys.platform == 'win32':
+                observation = windows_wired.observe(config, sys.modules[__name__], inspection=inspection_fn,
+                                                    report_start_failure=not owned)
+            else:
+                observation = observe(config, inspection=inspection_fn)
             if owned:
                 inspection = observation.pop('_inspection')
             status = 'observed'

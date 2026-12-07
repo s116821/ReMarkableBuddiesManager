@@ -142,3 +142,25 @@ export function createIsolatedBackupDrive({grant, signal: authority}, {origin = 
     },
   });
 }
+
+// The trusted host predicate owns evidence of publisher namespace visibility.
+// It receives the identity of this exact capture without the credentials.
+export function createQualifiedBackupReadFactory(acceptNamespace, createDrive = createIsolatedBackupDrive) {
+  return capture => {
+    if (typeof acceptNamespace !== 'function') return null;
+    let accepted;
+    try {
+      accepted = acceptNamespace(Object.freeze({
+        clientId: capture.registration.clientId,
+        permissionId: capture.grant.account.permissionId,
+        clientDigest: capture.clientDigest,
+        grantDigest: capture.grantDigest,
+      }));
+      // Refusal is synchronous even if a misconfigured predicate returns a promise.
+      if (accepted instanceof Promise) void accepted.catch(() => {});
+    } catch {
+      return null;
+    }
+    return accepted === true ? createDrive(capture) : null;
+  };
+}

@@ -196,9 +196,6 @@ try {
     const hostRoot = app.isPackaged ? path.join(process.resourcesPath, 'host') : path.join(root, 'host');
     globalThis.sharedPreferenceHarness = require(fixturePath).fixture();
     const {WiredObserver} = require(path.join(hostRoot, 'observer.mjs'));
-    const {DriveAuth} = require(path.join(hostRoot, 'drive-auth.mjs'));
-    DriveAuth.prototype.status = async () => ({contract_version: 1, status: 'unconfigured', account: null,
-      checkedAt: null, error: null, authorizationId: null, backupReady: false});
     WiredObserver.prototype.observe = async function () {
       const result = await globalThis.sharedPreferenceHarness.observer.observe();
       this.lastObservation = result.observation;

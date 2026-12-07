@@ -1,73 +1,16 @@
 import {showPanel,readTabletFor} from './fixtures/navigation.mjs';
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
 import {lstat, mkdtemp, realpath, rm} from 'node:fs/promises';
 import {request as httpRequest} from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import {chromium, _electron as electron, expect} from '@playwright/test';
-import {startHelper} from '../host/browser-helper.mjs';
-import {backupPreferencesFixture, identity} from './fixtures/isolated-backup-preferences.mjs';
-import {firstConfigurationFixture, tablet as firstConfigurationTablet} from './fixtures/first-configuration.mjs';
+import {identity} from './fixtures/isolated-backup-preferences.mjs';
+import {tablet as firstConfigurationTablet} from './fixtures/first-configuration.mjs';
 
 // Source-derived synthetic provider frames. The real host, transport and UI
 // consume them, but they are not live Drive or producer-emitted evidence.
-const backup = 'db766c9e-d346-41fd-aad4-17d754fd50c7';
-const device = '3696d8c3-8889-4b67-917d-ea52b54cefe1';
-const marker = JSON.stringify({
-  isolated_backup_version: 1, data_backup: {bytes: 11, sha256: '1'.repeat(64)},
-  portable_configuration: {bytes: 12, sha256: '2'.repeat(64)},
-});
-const digest = createHash('sha256').update(marker).digest('hex');
-const fixture = {backup, device, marker, digest};
 const packaged = process.argv.includes('--packaged');
-
-function makeDriveFixture({backup, device, marker, digest}) {
-  const json = value => Buffer.from(JSON.stringify(value));
-  const file = (id, size, properties) => ({
-    id, size: String(size), spaces: ['appDataFolder'], mimeType: 'application/octet-stream', trashed: false,
-    appProperties: {backup, buddy_isolated: '1', root: 'PrivateRoot', ...properties},
-  });
-  const root = file('PrivateRoot', 0, {kind: 'root', device, grant: 'c'.repeat(64)});
-  const revision = file('PrivateRevision', Buffer.byteLength(marker), {kind: 'marker', predecessor: root.id, sha256: digest});
-  const state = {
-    contract_version: 1, status: 'connected', account: {label: 'fixture@example.invalid'},
-    checkedAt: new Date(1760000000000).toISOString(), error: null, authorizationId: 'f'.repeat(64), backupReady: false,
-  };
-  let authority = new AbortController();
-  const control = {qualified: false, hold: false, readCount: 0, abortedReads: 0};
-  const changeAuthority = () => {
-    authority.abort();
-    authority = new AbortController();
-  };
-  return {
-    control,
-    status: () => state,
-    check: () => { changeAuthority(); return state; },
-    openBackupRead(signal) {
-      if (!control.qualified) return {status: 'unqualified'};
-      const captured = AbortSignal.any([signal, authority.signal]);
-      return {status: 'qualified', signal: captured, binding: {
-        isCurrent: () => !captured.aborted,
-        list(query) {
-          if (control.hold) {
-            control.readCount++;
-            return new Promise(resolve => {
-              query.signal.addEventListener('abort', () => {
-                control.abortedReads++;
-                resolve(json({files: [], incompleteSearch: true}));
-              }, {once: true});
-            });
-          }
-          return json({files: query.kind === 'root' ? [root] : [revision], incompleteSearch: false});
-        },
-        readMetadata: query => json(query.kind === 'root' ? root : revision),
-        readMarker: () => Buffer.from(marker),
-      }};
-    },
-    dispose: changeAuthority,
-  };
-}
 
 async function isolate(context, origin) {
   await context.route('**/*', route => {
@@ -76,108 +19,6 @@ async function isolate(context, origin) {
     if (url.hostname === 'api.github.com') return route.fulfill({status: 404, headers: {'Access-Control-Allow-Origin': '*'}, body: '{}'});
     return route.abort();
   });
-}
-
-async function verify(page, control) {
-  await showPanel(page,'drive');
-  await expect(page.getByTestId('drive-status')).toContainText('Google Drive connected');
-  await showPanel(page,'cloud');
-  const status = page.getByTestId('cloud-backup-status');
-  const list = page.getByTestId('cloud-backup-list');
-  const selection = page.getByTestId('cloud-backup-selection');
-  const scan = page.getByRole('button', {name: 'Scan for cloud backups', exact: true});
-  await expect(page.getByTestId('tablet-model')).toHaveCount(0);
-  await scan.click();
-  await expect(status).toContainText('hasn’t verified access');
-  await expect(list).toHaveCount(0);
-
-  await control.set('qualified', true);
-  await control.set('hold', true);
-  await scan.click();
-  await expect.poll(() => control.get('readCount')).toBe(1);
-  await page.getByRole('button', {name: 'Cancel backup check', exact: true}).click();
-  await expect.poll(() => control.get('abortedReads')).toBe(1);
-  await expect(list).toHaveCount(0);
-
-  await control.set('hold', false);
-  await scan.click();
-  await expect(status).toContainText('Choose a backup revision');
-  await expect(list).toContainText('Newest in this scan');
-  await page.getByRole('button', {name: 'Select revision', exact: true}).click();
-  await expect(selection).toContainText(digest);
-  const download = page.getByRole('button', {name: 'Download and verify', exact: true});
-  await download.click();
-  await expect(status).toContainText('Backup download is unavailable on this Manager host');
-  await expect(selection).toContainText(digest);
-  await expect(download).toHaveCount(0);
-  await expect(page.getByTestId('cloud-backup-verification')).toHaveCount(0);
-  await expect(page.getByRole('button', {name: 'Review backup preferences', exact: true})).toHaveCount(0);
-  await expect(page.getByRole('button', {name: 'Preview backup data restore', exact: true})).toHaveCount(0);
-  assert.doesNotMatch(await list.textContent(), /PrivateRoot|PrivateRevision|authorizationId|appProperties/);
-
-  await showPanel(page,'drive');
-  await page.getByRole('button', {name: 'Check connection', exact: true}).click();
-  await showPanel(page,'cloud');
-  await expect(selection).toHaveCount(0);
-  await expect(list).toHaveCount(0);
-  await expect(scan).toBeEnabled();
-
-  await scan.click();
-  await expect(list).toBeVisible();
-  await page.evaluate(() => globalThis.dispatchEvent(new Event('pagehide')));
-  await expect(list).toHaveCount(0);
-  await expect(selection).toHaveCount(0);
-}
-
-async function beginHeldCloudScan(page, control, expectedReads) {
-  await showPanel(page,'cloud');
-  await control.set('hold', true);
-  await page.getByRole('button', {name: 'Scan for cloud backups', exact: true}).click();
-  await expect.poll(() => control.get('readCount')).toBe(expectedReads);
-}
-
-async function verifyElectronReload(page, control) {
-  const request = value => page.evaluate(value => globalThis.managerHost.isolatedBackup(value), value);
-  const status = operation => request({version: 1, action: 'status', operation});
-  const reload = async () => {
-    await page.reload();
-    await showPanel(page,'drive');
-    await expect(page.getByTestId('drive-status')).toContainText('Google Drive connected');
-  };
-  const priorReads = await control.get('readCount'), priorAborts = await control.get('abortedReads');
-  await control.set('hold', true);
-  const pending = await request({version: 1, action: 'scan'});
-  await expect.poll(() => control.get('readCount')).toBe(priorReads + 1);
-  await reload();
-  await expect.poll(() => control.get('abortedReads')).toBe(priorAborts + 1);
-  assert.equal((await status(pending.operation)).status, 'invalidated');
-
-  await control.set('hold', false);
-  const scan = await request({version: 1, action: 'scan'});
-  await expect.poll(async () => (await status(scan.operation)).status).toBe('observed');
-  const observed = await status(scan.operation);
-  const selection = await request({version: 1, action: 'select', inspection: scan.operation,
-    choice: observed.backups[0].revisions[0].reference});
-  await expect.poll(async () => (await status(selection.operation)).status).toBe('selected');
-  await reload();
-  assert.equal((await status(selection.operation)).status, 'invalidated');
-}
-
-async function installSyntheticDrive(app) {
-  await app.evaluate(({app}, {source, fixture}) => {
-    const require = process.mainModule.require.bind(process.mainModule);
-    const path = require('node:path');
-    const root = path.join(app.isPackaged ? process.resourcesPath : app.getAppPath(), 'host');
-    const {DriveAuth} = require(path.join(root, 'drive-auth.mjs'));
-    // Fixture code runs only in the Playwright-controlled main process.
-    const drive = Function('fixture', 'return (' + source + ')(fixture);')(fixture);
-    for (const method of ['status', 'check', 'openBackupRead', 'dispose']) DriveAuth.prototype[method] = drive[method];
-    globalThis.isolatedBackupUiFixture = drive.control;
-  }, {source: makeDriveFixture.toString(), fixture});
-  return {
-    get: key => app.evaluate((_electron, key) => globalThis.isolatedBackupUiFixture[key], key),
-    set: (key, value) => app.evaluate((_electron, {key, value}) => { globalThis.isolatedBackupUiFixture[key] = value; }, {key, value}),
-  };
 }
 
 async function verifyQuitWaitsForRestore(app) {
@@ -267,151 +108,6 @@ async function packagedPreviewRefusal(page, app) {
   assert.equal(await app.evaluate(() => globalThis.fixturePreviewCalls), 0);
 }
 
-async function verifyPreferences(page, control) {
-  await showPanel(page,'drive');
-  const button = name => page.getByRole('button', {name, exact: true});
-  const confirm = button('Confirm preferences import');
-  const review = button('Review backup preferences');
-  await expect(page.getByTestId('drive-status')).toContainText('Google Drive connected');
-  async function downloadRevision() {
-    await button('Scan for cloud backups').click();
-    await expect(review).toHaveCount(0);
-    await button('Select revision').click();
-    await expect(review).toHaveCount(0);
-    await button('Download and verify').click();
-    await expect(page.getByTestId('cloud-backup-verification')).toBeVisible();
-  }
-  await showPanel(page,'cloud');
-  await downloadRevision();
-  await expect(page.getByTestId('cloud-backup-status')).toContainText('Some media was omitted');
-  await expect(page.getByText('Connect your tablet by USB to restore data or apply saved preferences.')).toBeVisible();
-  await expect(review).toBeDisabled();
-  await expect(button('Preview backup data restore')).toBeDisabled();
-  const offline = await control.snapshot();
-  assert.deepEqual(offline.selectors, []);
-  assert.deepEqual(offline.staged, []);
-  const selection = page.getByTestId('cloud-backup-selection');
-  const marker = await selection.innerText();
-  await button('Read tablet state').click();
-  await expect(review).toBeEnabled();
-  await expect(selection).toHaveText(marker);
-  await review.click();
-
-  async function selectDownloaded() {
-    await readTabletFor(page,'cloud');
-    await downloadRevision();
-    await expect(review).toBeEnabled();
-    await review.click();
-  }
-
-  await expect(page.getByTestId('portable-preview')).toBeVisible();
-  await expect(page.getByText('Source is the selected cloud backup.', {exact: true})).toBeVisible();
-  assert.deepEqual((await control.snapshot()).selectors, ['inspect', 'prepare']);
-  assert.equal((await control.snapshot()).releases, 1);
-  await confirm.click();
-  await expect(page.getByTestId('portable-status')).toContainText('Saved file verified');
-  const applied = await control.snapshot();
-  assert.deepEqual(applied.selectors, ['inspect', 'prepare', 'apply']);
-  assert.equal(JSON.parse(Buffer.from(applied.lastApply, 'base64')).intent.operation, applied.prepareOperation);
-
-  await control.setNoChange(true);
-  await selectDownloaded();
-  await expect(page.getByTestId('portable-status')).toContainText('no saved changes');
-  await expect(confirm).toHaveCount(0);
-  await expect(review).toHaveCount(0);
-  assert.deepEqual((await control.snapshot()).selectors, ['inspect', 'prepare', 'apply', 'inspect', 'prepare']);
-  assert.equal((await control.snapshot()).releases, 2);
-}
-
-async function verifyRestore(page, snapshot, setup) {
-  const button = name => page.getByRole('button', {name, exact: true});
-  await readTabletFor(page,setup ? 'setup' : 'cloud');
-  if (setup) {
-    await button('Review first configuration').click();
-    await expect(button('Save default configuration')).toBeEnabled();
-  }
-  const selectDownloaded = async () => {
-    await showPanel(page,'cloud');
-    await button('Scan for cloud backups').click();
-    await button('Select revision').click();
-    await button('Download and verify').click();
-  };
-  await selectDownloaded();
-  const preview = button('Preview backup data restore');
-  if (setup) {
-    await expect(preview).toBeDisabled();
-    assert.deepEqual((await snapshot()).staged, []);
-    await showPanel(page,'setup');
-    await button('Save default configuration').click();
-    await expect(page.getByTestId('first-configuration-status')).toContainText('created and verified');
-    assert.deepEqual(setup.state.calls.map(call => call.request.selector), ['check-initial', 'create-initial']);
-    // Leaving Cloud backups clears its private selection; explicitly select and verify a fresh download.
-    await selectDownloaded();
-  }
-  await expect(preview).toBeEnabled();
-  const releasesBeforePreview = (await snapshot()).releases;
-  await preview.click();
-  const confirm = button('Confirm restore');
-  await expect(confirm).toBeEnabled();
-  await expect(page.getByTestId('ordinary-restore-preview')).toContainText('some media is not included');
-  await expect(page.getByTestId('ordinary-restore-preview')).toContainText('Saved settings included: no');
-  await expect(page.locator('#ordinary-restore-source')).toHaveValue('');
-  const prepared = await snapshot();
-  assert.deepEqual(prepared.restoreSelectors, ['prepare']);
-  assert.deepEqual(prepared.staged, ['receive', 'check', 'check']);
-  assert.equal(prepared.releases, releasesBeforePreview + 1);
-  assert.doesNotMatch(await page.locator('body').innerText(), /private-backup-restore/);
-  await confirm.click();
-  await expect(page.getByTestId('ordinary-restore-original')).toBeVisible();
-  await button('Check this restore').click();
-  await expect(page.getByTestId('ordinary-restore-inspection')).toBeVisible();
-  const checked = await snapshot();
-  assert.deepEqual(checked.restoreSelectors, ['prepare', 'apply', 'status']);
-  assert.deepEqual(checked.staged, ['receive', 'check', 'check', 'check', 'release']);
-  assert.equal(checked.restoreStatus, checked.restoreApply);
-}
-
-async function verifySourcePreferences(profile, env) {
-  const fixture = await backupPreferencesFixture(profile);
-  const setup = firstConfigurationFixture(fixture.observer);
-  try {
-    const helper = await startHelper({root: path.resolve('dist/manager/browser'),
-      backupComposition: fixture.composition, observer: fixture.observer, backupRestoreDestination: fixture.restoreDestination});
-    try {
-      const browser = await chromium.launch();
-      try {
-        const context = await browser.newContext();
-        await isolate(context, helper.origin);
-        const page = await context.newPage();
-        await page.goto(helper.origin + '/preview/');
-        await verifyPreferences(page, {snapshot: fixture.snapshot,
-          setNoChange: value => { fixture.target.f.portableState.noop = value; }});
-        await verifyRestore(page, fixture.snapshot, setup);
-      } finally { await browser.close(); }
-    } finally { await helper.close(); }
-  } finally { await fixture.close(); }
-
-  const app = await electron.launch({
-    args: [path.resolve('tests/fixtures/isolated-backup-preferences-electron.cjs'),
-      ...(process.platform === 'linux' ? ['--disable-gpu'] : [])], env,
-  });
-  try {
-    const page = await app.firstWindow();
-    await isolate(app.context());
-    assert.equal(await page.evaluate(async target => {
-      try {
-        await globalThis.managerHost.isolatedBackup({version: 1, action: 'preview-preferences',
-          operation: 'a'.repeat(64), reference: 'b'.repeat(64), ...target});
-        return false;
-      } catch { return true; }
-    }, identity), true);
-    await app.evaluate(() => globalThis.backupPreferencesFixture.load());
-    await verifyPreferences(page, {snapshot: () => app.evaluate(() => globalThis.backupPreferencesFixture.snapshot()),
-      setNoChange: value => app.evaluate((_electron, value) => globalThis.backupPreferencesFixture.setNoChange(value), value)});
-    await verifyRestore(page, () => app.evaluate(() => globalThis.backupPreferencesFixture.snapshot()));
-  } finally { await app.close(); }
-}
-
 async function verifyPackagedBrowser(executablePath, env) {
   const app = await electron.launch({
     executablePath, args: ['--browser-helper', ...(process.platform === 'linux' ? ['--disable-gpu'] : [])], env,
@@ -465,9 +161,6 @@ async function verifyPackagedBrowser(executablePath, env) {
           headers: {'Content-Type': 'application/json'}, body: JSON.stringify({version: 1, action: 'status', operation})});
         return (await response.json()).status;
       }, pending.operation)).toBe('unavailable');
-      const control = await installSyntheticDrive(app);
-      await page.reload();
-      await verify(page, control);
       await packagedPreviewRefusal(page, app);
 
       const button = name => page.getByRole('button', {name, exact: true});
@@ -500,46 +193,12 @@ async function verifyPackagedBrowser(executablePath, env) {
       assert.equal(await app.evaluate(() => globalThis.fixtureFirstConfigurationCalls), 0);
 
       assert.equal(await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows().length), 0);
-      await beginHeldCloudScan(page, control, 2);
     } finally { await browser.close(); }
     await verifyQuitWaitsForRestore(app);
   } finally { await app.close(); }
   await assert.rejects(helperStatus(origin + '/manager-isolated-backup', {}), {code: 'ECONNREFUSED'});
   console.log('Packaged browser helper served the ASAR UI over loopback and stopped on quit');
 }
-
-async function verifySourceBrowser() {
-  const drive = makeDriveFixture(fixture);
-  let tabletObservations = 0;
-  const observer = {
-    generation: 0,
-    cancel() {},
-    observe() {
-      tabletObservations++;
-      throw Error('Unexpected tablet observation in cloud backup fixture');
-    },
-  };
-  const helper = await startHelper({root: path.resolve('dist/manager/browser'), driveAuth: drive, observer});
-  try {
-    const browser = await chromium.launch();
-    try {
-      const context = await browser.newContext({viewport: {width: 390, height: 980}});
-      await isolate(context, helper.origin);
-      const page = await context.newPage();
-      await page.goto(helper.origin + '/preview/');
-      const control = {get: key => drive.control[key], set: (key, value) => { drive.control[key] = value; }};
-      await verify(page, control);
-      // Exercise the packaged helper's final transition from Tablet back to Cloud
-      // backups without relying on that destination having stayed mounted.
-      await showPanel(page,'tablet');
-      await beginHeldCloudScan(page, control, drive.control.readCount + 1);
-    } finally { await browser.close(); }
-  } finally { await helper.close(); }
-  assert.equal(tabletObservations, 0);
-  console.log('Browser disconnected backup scan, cancel, selection and lifecycle passed with synthetic provider frames');
-}
-
-if (!packaged) await verifySourceBrowser();
 
 const profileParent = await realpath(os.tmpdir());
 const profile = await mkdtemp(path.join(profileParent, 'manager-isolated-backup-ui-'));
@@ -551,7 +210,6 @@ const executablePath = packaged ? path.resolve('out/packages', 'ReMarkableBuddie
   process.platform === 'win32' ? 'ReMarkableBuddiesManager.exe' : 'ReMarkableBuddiesManager') : undefined;
 try {
   if (packaged) await verifyPackagedBrowser(executablePath, env);
-  else await verifySourcePreferences(profile, env);
   const app = await electron.launch({
     executablePath,
     args: [...(packaged ? [] : ['.']), ...(process.platform === 'linux' ? ['--disable-gpu'] : [])],
@@ -561,14 +219,20 @@ try {
     const page = await app.firstWindow();
     await page.waitForLoadState('domcontentloaded');
     await isolate(app.context());
-    const control = await installSyntheticDrive(app);
     await app.evaluate(async ({app, BrowserWindow}) => {
       const main = BrowserWindow.getAllWindows()[0];
       await main.loadFile(app.getAppPath() + '/dist/manager/browser/index.html');
       main.show();
     });
-    await verify(page, control);
-    await verifyElectronReload(page, control);
+    assert.equal(await page.evaluate(() => Object.hasOwn(globalThis.managerHost, 'driveAuth')), false);
+    await showPanel(page, 'cloud');
+    await expect(page.getByText('Reconnect your tablet to check for cloud backups.')).toBeVisible();
+    await expect(page.getByRole('button', {name: 'Scan for cloud backups'})).toHaveCount(0);
+    const request = value => page.evaluate(value => globalThis.managerHost.isolatedBackup(value), value);
+    const scan = await request({version: 1, action: 'scan'});
+    assert.equal(scan.status, 'scanning');
+    await expect.poll(async () => (await request({version: 1, action: 'status', operation: scan.operation})).status)
+      .toBe('unavailable');
     if (packaged) {
       await packagedPreviewRefusal(page, app);
       await verifyQuitWaitsForRestore(app);
@@ -583,4 +247,4 @@ try {
     currentProfile.ino === originalProfile.ino, 'Temporary Electron profile changed before teardown');
   await rm(canonicalProfile, {recursive: true});
 }
-console.log('Electron disconnected backup scan, cancel, selection and lifecycle passed with synthetic provider frames');
+console.log('Electron kept cloud lookup unavailable without tablet retrieval');

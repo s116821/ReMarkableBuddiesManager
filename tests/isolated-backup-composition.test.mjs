@@ -8,9 +8,9 @@ import path from 'node:path';
 import {performance} from 'node:perf_hooks';
 import test from 'node:test';
 import {setTimeout as delay} from 'node:timers/promises';
-import {DRIVE_SCOPE} from '../host/drive-auth.mjs';
-import {createIsolatedBackupComposition, createQualifiedBackupReadFactory} from '../host/isolated-backup-composition.mjs';
-import {createIsolatedBackupDrive} from '../host/isolated-backup-drive.mjs';
+import {DriveAuth, DRIVE_SCOPE} from './fixtures/detached-drive-auth.mjs';
+import {createIsolatedBackupComposition} from '../host/isolated-backup-composition.mjs';
+import {createIsolatedBackupDrive, createQualifiedBackupReadFactory} from './fixtures/detached-backup-drive.mjs';
 import {IsolatedBackupStaging} from '../host/isolated-backup-staging.mjs';
 import {IsolatedBackupVerifier} from '../host/isolated-backup-verifier.mjs';
 import {restoreFixture, restoreReport, identity} from './fixtures/ordinary-restore.mjs';
@@ -131,7 +131,7 @@ function setup(t, {stageConfigured = true, hold = null, unavailable = false, unb
     },
   }));
 
-  const composition = createIsolatedBackupComposition({hostRoot: path.resolve('synthetic-host'), store,
+  const configuration = {hostRoot: path.resolve('synthetic-host'), store,
     stagingParent: stageConfigured ? path.dirname(stageRoot) : null,
     backupReadFactory: unbound ? null : (readFactory ?? (capture => {
       captures.push(capture);
@@ -155,7 +155,8 @@ function setup(t, {stageConfigured = true, hold = null, unavailable = false, unb
         },
       };
     })),
-  });
+  };
+  const composition = createIsolatedBackupComposition({...configuration, driveAuth: new DriveAuth(configuration)});
   composition.driveAuth.oauth = () => ({setCredentials() {}, refreshAccessToken() { assert.fail('Unexpected refresh'); }});
   composition.driveAuth.account = async () => ({account: grant.account, tokens: grant.tokens});
   return {composition, events, captures, files, entered, drained, releaseEntered, releaseDone, store};

@@ -1,6 +1,7 @@
-import { packager } from '@electron/packager';
-import { build } from 'esbuild';
+import { basename } from 'node:path';
 import path from 'node:path';
+import { build } from 'esbuild';
+import { packager } from '@electron/packager';
 import { readFileSync, writeFileSync, mkdirSync, cpSync, rmSync } from 'node:fs';
 
 const info = JSON.parse(readFileSync('electron/build-info.json', 'utf8'));
@@ -13,10 +14,11 @@ cpSync('electron', 'out/staging/electron', { recursive: true });
 writeFileSync('out/staging/package.json', JSON.stringify({ name: 'remarkable-buddies-manager', version: info.version, main: 'electron/main.cjs', author: 'ReMarkableBuddies contributors', license: 'GPL-3.0-only' }, null, 2));
 cpSync('LICENSE', 'out/staging/LICENSE');
 rmSync('out/host', { recursive: true, force: true });
-cpSync('host', 'out/host', { recursive: true, filter: file => !file.includes('__pycache__') && !file.endsWith('.pyc') });
+cpSync('host', 'out/host', { recursive: true, filter: file =>
+  !file.includes('__pycache__') && !file.endsWith('.pyc') && basename(file) !== 'google-drive-client-id' });
 // Bundle the pinned maintained OAuth client into the Node host runtime, never the renderer.
 // Built-in imports stay external; matching dependency LICENSE/NOTICE files accompany it.
-const bundled = await build({ entryPoints: ['host/drive-auth.mjs', 'host/capacities-consent.mjs'], bundle: true, platform: 'node', format: 'esm', target: 'node22',
+const bundled = await build({ entryPoints: ['host/capacities-consent.mjs'], bundle: true, platform: 'node', format: 'esm', target: 'node22',
   outdir: 'out/host', outExtension: {'.js': '.mjs'}, legalComments: 'eof', metafile: true,
   banner: { js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" } });
 const modules = new Map();

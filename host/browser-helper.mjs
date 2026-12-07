@@ -55,7 +55,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { WiredObserver } from './observer.mjs';
-import { DriveAuth } from './drive-auth.mjs';
+import { DriveStore } from './drive-store.mjs';
 import { CapacitiesConsent } from './capacities-consent.mjs';
 import { CapacitiesTablet } from './capacities-tablet.mjs';
 import { CAPACITIES_CONNECTION_ACTIONS, parseCapacitiesAction, parseCapacitiesConnectionState, parseCapacitiesState, validCapacitiesConnectionRef } from './capacities-protocol.mjs';
@@ -67,7 +67,6 @@ import { parseDownloadRequest } from './manager-download-protocol.mjs';
 import { parseMemoryRequest } from './memory-query.mjs';
 import { parseSavedModeRequest, parseSavedModeResult } from './saved-mode.mjs';
 import { validateResult } from './observation-protocol.mjs';
-import { DRIVE_ACTIONS } from './drive-protocol.mjs';
 
 import {OrdinaryRestoreHost} from './ordinary-restore.mjs';
 import {parseRestoreRequest,parseRestoreResult,parseNotebookRestoreResult,restoreResponseContext} from './ordinary-restore-protocol.mjs';
@@ -76,7 +75,7 @@ import {parseManagementRequest,parseManagementResult} from './conversation-manag
 // The host starts this helper explicitly; it serves the built UI on one loopback origin.
 export async function startHelper({ root, observer = new WiredObserver(), driveAuth, downloads = new ManagerDownloads(),
   isolatedRootStore, backupComposition, backupRestoreDestination, capacitiesFactory = options => new CapacitiesConsent(options) }) {
-  driveAuth = backupComposition?.driveAuth ?? driveAuth ?? new DriveAuth({tabletOwnsProvider: true});
+  const store = backupComposition?.store ?? new DriveStore();
   const isolatedBackup = backupComposition?.isolatedBackup ?? new IsolatedBackupHost({driveAuth});
   let backupDocument = Symbol();
   const io=new MaintenanceIO();let tabletDrive,sharedPreferences,portable,notebook,storageInitialization,firstConfiguration,ownedV3,localMode,isolatedRoot,product,basic,model,archive,research,memorySettings,credential,modelCredential,sourceCache,cacheCleanup,conversations,management,restore,notebookRestore,selected,handwriting;
@@ -104,11 +103,12 @@ export async function startHelper({ root, observer = new WiredObserver(), driveA
   notebook=new NotebookArchiveHost({observer:observer,io,beforeIO:()=>invalidatePeers(notebook)});
   handwriting=new HandwritingRecordsHost({observer:observer,io,beforeIO:()=>invalidatePeers(handwriting)});
   localMode=new LocalModeChoiceHost({observer:observer,io,beforeIO:()=>invalidatePeers(localMode)});
-  isolatedRoot=new IsolatedRootHost({observer,store:isolatedRootStore,io,beforeIO:()=>invalidatePeers(isolatedRoot)});
+  isolatedRoot=new IsolatedRootHost({observer,store:isolatedRootStore,io,beforeIO:()=>invalidatePeers(isolatedRoot),
+    hasUnconfirmedBackup:connectionId=>localMode.hasUnconfirmedBackup(connectionId)});
   sharedPreferences = new SharedPreferencesHost({observer, io, beforeIO: () => invalidatePeers(sharedPreferences)});
   const backupPreferences = new IsolatedBackupPreferences({composition: backupComposition, isolatedBackup, portable, observer,
-    restore, restoreDestination: backupRestoreDestination});
-  tabletDrive = new TabletDriveSetupHost({observer, driveAuth, io, beforeIO: () => invalidatePeers(tabletDrive)});
+    restore, notebookRestore, restoreDestination: backupRestoreDestination});
+  tabletDrive = new TabletDriveSetupHost({observer, store: driveAuth?.store ?? store, driveAuth, connectedConsent: !driveAuth, io, beforeIO: () => invalidatePeers(tabletDrive)});
   const capacitiesTablet = new CapacitiesTablet({observer, io, beforeIO: () => invalidatePeers(null)});
   let capacitiesLaunch = null;
   let capacitiesBeginResponse = null;
@@ -529,20 +529,6 @@ export async function startHelper({ root, observer = new WiredObserver(), driveA
       } catch { return refuse(409); }
       return;
     }
-    if (url.pathname === '/manager-drive') {
-      if (req.method !== 'POST' || req.headers.origin !== origin || req.headers['content-type'] !== 'application/json' || req.headers.cookie !== `manager_session=${token}`) return refuse(403);
-      let body = '', bytes = 0;
-      try { for await (const chunk of req) { bytes += chunk.length; if (bytes > 192) return refuse(413); body += chunk; } } catch { return refuse(400); }
-      let value; try { value = JSON.parse(body); } catch { return refuse(400); }
-      if (!value || body !== JSON.stringify(value) || !DRIVE_ACTIONS.includes(value.action) || Object.keys(value).sort().join() !== (value.action === 'revoke' ? 'action,authorizationId' : 'action') ||
-          (value.action === 'revoke' && (typeof value.authorizationId !== 'string' || !/^[a-f0-9]{64}$/.test(value.authorizationId)))) return refuse(400);
-      if (closing) return refuse(503);
-      try {
-        const output = value.action === 'revoke' ? await driveAuth.revoke(value.authorizationId) : await driveAuth[value.action]();
-        res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(output));
-      } catch { refuse(503); }
-      return;
-    }
     if (url.pathname === '/manager-host') {
       if (req.method !== 'POST' || req.headers.origin !== origin || req.headers['content-type'] !== 'application/json' ||
           req.headers.cookie !== `manager_session=${token}`) return refuse(403);
@@ -583,7 +569,7 @@ export async function startHelper({ root, observer = new WiredObserver(), driveA
     }));
     const download = downloads.active?.promise;
     const stopBackup = backupComposition ? [() => backupComposition.dispose()] :
-      [() => isolatedBackup.dispose(), () => driveAuth.dispose()];
+      [() => isolatedBackup.dispose(), () => driveAuth?.dispose()];
     const results = await Promise.allSettled([
       () => restore.dispose(),
       () => notebookRestore.dispose(),

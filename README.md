@@ -67,7 +67,7 @@ All fixture tags/remotes are temporary and local. CI checks both supported hosts
 
 ## Contribute and release
 
-Use scoped semantic PR titles, such as `feat(REM-21): add Manager foundation`.
+Use scoped semantic PR titles, such as `feat(backup): show the last connection check`.
 PR bodies contain only `# Summary` and concise bullets; put evidence in comments.
 Git history supplies the application version; no own package.json version is
 maintained. Ordinary developer builds remain visibly unofficial. Controlled CI

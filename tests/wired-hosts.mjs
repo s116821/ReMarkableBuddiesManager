@@ -111,8 +111,8 @@ try {
     const backupScan = await page.evaluate(() => window.managerHost.isolatedBackup({version:1,action:'scan'}));
     assert.equal(backupScan.status, 'scanning');
     const backupStatus = await page.evaluate(operation => window.managerHost.isolatedBackup({version:1,action:'status',operation}), backupScan.operation);
-    assert.equal(backupStatus.status, 'unqualified');
-    assert.deepEqual(host.keys.sort(), ['basicSettings', 'cancel', 'capacitiesAuth', 'contract_version', 'conversationManagement', 'credentialReference', 'downloads', 'driveAuth', 'firstConfiguration', 'handwritingRecords', 'inspectConversations', 'inspectMemory', 'inspectOwned', 'inspectOwnedV3', 'inspectRuntime', 'inspectSavedConfiguration', 'inspectSavedMode', 'inspectSourceCache', 'isolatedBackup', 'isolatedRoot', 'kind', 'localModeChoice', 'memoryForget', 'memoryQuery', 'memorySettings', 'modelCredential', 'modelSettings', 'notebookArchive', 'notebookRestore', 'observe', 'ordinaryExport', 'ordinaryRestore', 'personalization', 'portableConfiguration', 'productSettings', 'researchSettings', 'selectedArchive', 'sharedPreferences', 'sourceCacheCleanup', 'storageInitialization', 'tabletDriveSetup', 'transport']);
+    assert.equal(backupStatus.status, 'unavailable');
+    assert.deepEqual(host.keys.sort(), ['basicSettings', 'cancel', 'capacitiesAuth', 'contract_version', 'conversationManagement', 'credentialReference', 'downloads', 'firstConfiguration', 'handwritingRecords', 'inspectConversations', 'inspectMemory', 'inspectOwned', 'inspectOwnedV3', 'inspectRuntime', 'inspectSavedConfiguration', 'inspectSavedMode', 'inspectSourceCache', 'isolatedBackup', 'isolatedRoot', 'kind', 'localModeChoice', 'memoryForget', 'memoryQuery', 'memorySettings', 'modelCredential', 'modelSettings', 'notebookArchive', 'notebookRestore', 'observe', 'ordinaryExport', 'ordinaryRestore', 'personalization', 'portableConfiguration', 'productSettings', 'researchSettings', 'selectedArchive', 'sharedPreferences', 'sourceCacheCleanup', 'storageInitialization', 'tabletDriveSetup', 'transport']);
     assert.equal(await page.evaluate(() => window.managerHost.tabletDriveSetup({action:'retained',path:'/unapproved'}).then(()=>'accepted',()=>'refused')),'refused');
     assert.equal(await page.evaluate(() => window.managerHost.tabletDriveSetup({action:'retained'},{}).then(()=>'accepted',()=>'refused')),'refused');
     assert.equal(await page.evaluate(() => window.managerHost.sharedPreferences({action:'retained',path:'/unapproved'}).then(()=>'accepted',()=>'refused')),'refused');
@@ -139,8 +139,7 @@ try {
     assert.deepEqual(invalidCapacities, Array(5).fill('refused'));
     assert.deepEqual(await page.evaluate(() => window.managerHost.capacitiesAuth.disconnect('a'.repeat(32))),
       { contract_version: 1, status: 'selection-changed', connectionRef: null });
-    assert.deepEqual(await page.evaluate(() => Object.keys(window.managerHost.driveAuth).sort()), ['begin', 'cancel', 'check', 'disconnect', 'revoke', 'status']);
-    assert.equal(await page.evaluate(() => window.managerHost.driveAuth.revoke({ path: '/unapproved' }).then(() => 'accepted', () => 'refused')), 'refused');
+    assert.equal(await page.evaluate(() => Object.hasOwn(window.managerHost, 'driveAuth')), false);
   } finally { await app.close(); }
 }
 await rm(root, { recursive: true });

@@ -16,6 +16,8 @@ from wired_observer import Refusal, PEER, LIMIT
 
 U32, U16, U8, U64 = C.c_uint32, C.c_uint16, C.c_uint8, C.c_uint64
 ERROR_INVALID_PARAMETER = 87
+DN_HAS_PROBLEM = 0x400
+CM_PROB_FAILED_START = 10
 
 
 class InterfaceGuid(C.Structure):
@@ -181,6 +183,11 @@ def inventory(config):
     return adapter
 
 
+def usb_id_matches_config(config):
+    prefix = f"USB\\VID_{config['usb_vendor'].upper()}&PID_{config['usb_product'].upper()}\\"
+    return config['usb_instance'].startswith(prefix)
+
+
 class Windows:
     def __init__(self):
         self.ip = C.WinDLL('iphlpapi.dll')
@@ -190,6 +197,17 @@ class Windows:
         self.device_id = api(self.cm, 'CM_Get_Device_IDW', [U32, W.LPWSTR, U32, U32])
         self.status = api(self.cm, 'CM_Get_DevNode_Status', [C.POINTER(U32), C.POINTER(U32), U32, U32])
         self.best = api(self.ip, 'GetBestRoute2', [C.POINTER(U64), U32, C.POINTER(Address), C.POINTER(Address), U32, C.POINTER(Route), C.POINTER(Address)])
+
+    def usb_failed_to_start(self, config):
+        if not usb_id_matches_config(config):
+            return False
+        node, flags, problem = U32(), U32(), U32()
+        # Normal lookup excludes device instances retained after unplugging.
+        if self.locate(C.byref(node), config['usb_instance'], 0):
+            return False
+        if self.status(C.byref(flags), C.byref(problem), node, 0):
+            return False
+        return bool(flags.value & DN_HAS_PROBLEM) and problem.value == CM_PROB_FAILED_START
 
     def ancestry(self, instance):
         node = U32()
@@ -233,7 +251,7 @@ def validate_snapshot(config, adapter, ancestry, ordinary, constrained):
     if not re.fullmatch(r'[0-9A-Fa-f]{12}', adapter.get('PermanentAddress') or ''):
         raise Refusal('disconnected')
     index, luid = int(adapter['InterfaceIndex']), int(adapter['NetLuid'])
-    if not 0 < index < 2**24 or not luid or not ancestry or ancestry[-1][1] != config['usb_instance'] or not config['usb_instance'].startswith('USB\\VID_' + config['usb_vendor'].upper() + '&PID_' + config['usb_product'].upper() + '\\'):
+    if not 0 < index < 2**24 or not luid or not ancestry or ancestry[-1][1] != config['usb_instance'] or not usb_id_matches_config(config):
         raise Refusal('disconnected')
     for route in (ordinary, constrained):
         if route['index'] != index or route['luid'] != luid or route['source'] != config['source_address'] or route['next_hop'] != '0.0.0.0' or route['loopback'] or not 1 <= route['prefix_length'] <= 32 or ipaddress.IPv4Address(PEER) not in ipaddress.IPv4Network((route['prefix'], route['prefix_length']), strict=False):
@@ -329,7 +347,7 @@ class Notifications:
         # callbacks remain alive through cancellation, never unregister inside callback.
 
 
-def observe(config, shared, inspection=None, expected_connection=None):
+def observe(config, shared, inspection=None, expected_connection=None, *, report_start_failure=False):
     windows = Windows()
     notices = Notifications(windows, config)  # registration precedes baseline/dial
     try:
@@ -351,5 +369,10 @@ def observe(config, shared, inspection=None, expected_connection=None):
             notices.attach(sock)
             return sock
         return shared.observe(config, snapshot=snapshot, dial=dial, notices=notices, inspection=inspection or shared.inspect, expected_connection=expected_connection)
+    except Refusal as error:
+        if (report_start_failure and not baseline and error.status == 'disconnected'
+                and windows.usb_failed_to_start(config) and not notices.changed.is_set()):
+            raise Refusal('usb-start-failed') from None
+        raise
     finally:
         notices.close()

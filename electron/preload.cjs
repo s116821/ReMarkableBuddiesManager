@@ -7,9 +7,6 @@ contextBridge.exposeInMainWorld('managerHost', Object.freeze({ contract_version:
     disconnect: (...args) => args.length === 1 && typeof args[0] === 'string' && args[0].length === 32 && /^[a-f0-9]{32}$/.test(args[0])
       ? ipcRenderer.invoke('manager:capacities:disconnect', args[0]) : Promise.reject(new Error('Capacities connection refused')),
   }),
-  driveAuth: Object.freeze({ status: () => ipcRenderer.invoke('manager:drive:status'), begin: () => ipcRenderer.invoke('manager:drive:begin'),
-    cancel: () => ipcRenderer.invoke('manager:drive:cancel'), check: () => ipcRenderer.invoke('manager:drive:check'),
-    disconnect: () => ipcRenderer.invoke('manager:drive:disconnect'), revoke: id => ipcRenderer.invoke('manager:drive:revoke', id) }),
   downloads: Object.freeze({ request: (...args) => args.length !== 1 ? Promise.reject(new Error('Download input refused')) : ipcRenderer.invoke('manager:download', args[0]) }),
   tabletDriveSetup: (...args) => args.length === 1 ? ipcRenderer.invoke('manager:tabletDriveSetup', args[0]) : Promise.reject(Error('Tablet Drive arity refused')),
   memoryQuery: (...args) => args.length !== 1 ? Promise.reject(new Error('Memory query input refused')) : ipcRenderer.invoke('manager:memoryQuery', args[0]),

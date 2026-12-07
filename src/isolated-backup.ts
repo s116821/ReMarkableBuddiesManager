@@ -185,9 +185,10 @@ export class IsolatedBackupController {
   private async preview<R extends BackupPreferencesResult | BackupRestoreResult>(
     data: boolean, target: Target, pause: () => Promise<boolean>, current: () => boolean,
     begin: (deadline: number) => PreviewEditor<R> | null) {
-    const {selected, busy, previewAvailable} = this.state;
+    const {selected, inspection, busy, previewAvailable} = this.state;
     const operation = this.owner;
-    if (this.disposed || busy || !previewAvailable || !operation || !selected ||
+    if (this.disposed || busy || !previewAvailable || !operation || !selected || !inspection ||
+        data && inspection.format === 6 && !inspection.completeMedia ||
         performance.now() >= this.selectionDeadline) return;
     const generation = ++this.viewGeneration;
     const preview = begin(this.selectionDeadline);
@@ -197,7 +198,8 @@ export class IsolatedBackupController {
     const source = {version: 1, operation, reference: selected.reference,
       connection_id: target.connection_id, boot_id: target.boot_id} as const;
     const request: BackupPreferencesRequest | BackupRestoreRequest = data
-      ? {...source, action: 'preview-restore', invocation: preview.invocation!}
+      ? {...source, action: 'preview-restore', invocation: preview.invocation!,
+        ...(inspection.format === 6 ? {format: inspection.format} : {})}
       : {...source, action: 'preview-preferences'};
     const live = () => generation === this.viewGeneration && current() && preview.current() &&
       performance.now() < this.selectionDeadline;

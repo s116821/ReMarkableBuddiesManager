@@ -67,7 +67,6 @@ async function verify(page, setState, capture, release) {
 
 const helper = await startHelper({ root: path.resolve(development ? 'test-results/development/browser' : 'dist/manager/browser'),
   observer: { observe: async () => ({ contract_version: 1, status: 'observed', observation: tablet }), inspectSavedMode: respond, cancel: () => ({ contract_version: 1, status: 'cancelled', observation: null }) },
-  driveAuth: { dispose() {}, status: async () => ({ contract_version: 1, status: 'unconfigured', account: null, checkedAt: null, error: null, authorizationId: null, backupReady: false }) },
   downloads: { dispose() {}, request: async () => { throw Error('Fixture unavailable'); } } });
 const browser = await chromium.launch();
 try {
