@@ -64,10 +64,14 @@ export class WiredObserver {
     return this.#runJoinedChild('isolated_stage_transport.py', request, ownership, writeBody);
   }
 
+  async streamIsolatedBackup(request, ownership, receive) {
+    return this.#runJoinedChild('isolated_backup_transfer.py', request, ownership, null, receive);
+  }
+
   // A joined operation keeps the observer slot until the captured child closes.
-  async #runJoinedChild(script, request, {signal, current, remainingMs}, writeBody) {
+  async #runJoinedChild(script, request, {signal, current, remainingMs}, writeBody, receive) {
     const refusal = dispatch => ({dispatch, stdout: null, wrote: false});
-    const allowance = Math.min(this.timeoutMs, 12000, remainingMs());
+    const allowance = receive ? Math.min(60000, remainingMs()) : Math.min(this.timeoutMs, 12000, remainingMs());
     if (this.active || !current() || signal.aborted || allowance < 1 ||
         !['linux', 'win32'].includes(this.platform) || !this.config || !this.python ||
         !path.isAbsolute(this.config) || !path.isAbsolute(this.python)) return refusal('not-dispatched');
@@ -105,7 +109,7 @@ export class WiredObserver {
     signal.addEventListener('abort', stop, {once: true});
     if (signal.aborted) stop();
     let prefix = Buffer.alloc(0), diagnostics = 0;
-    child.stdout.on('data', chunk => {
+    if (!receive) child.stdout.on('data', chunk => {
       size += chunk.length;
       if (stopped || size > stdoutLimit + readiness.length) { chunk.fill(0); stop(); return; }
       chunks.push(chunk);
@@ -137,6 +141,27 @@ export class WiredObserver {
         child.stdin.write(chunk, finish);
       });
     };
+    const input = async function* () {
+      let seen = 0;
+      for await (const chunk of child.stdout) {
+        requireLive();
+        seen += chunk.length;
+        if (seen > readiness.length + 16384 + 512 * 1024 * 1024 + 40 * 4099) throw Error('Backup transfer exceeds bound');
+        const missing = readiness.length - prefix.length;
+        if (missing) {
+          prefix = Buffer.concat([prefix, chunk.subarray(0, missing)]);
+          if (!prefix.equals(readiness.subarray(0, prefix.length))) throw Error('Backup transfer is not ready');
+          if (prefix.length === readiness.length) ready.resolve(true);
+        }
+        if (chunk.length > missing) yield chunk.subarray(missing);
+      }
+      ready.resolve(false);
+    };
+    let receiveError;
+    const receiver = receive ? Promise.resolve().then(() => receive(input())).catch(error => {
+      receiveError = error;
+      stop();
+    }) : null;
     const pump = (async () => {
       if (!await ready.promise) return;
       try {
@@ -159,9 +184,12 @@ export class WiredObserver {
       ready.resolve(false);
       writer.abort();
       await pump;
+      await receiver;
+      if (receiveError) throw receiveError;
       if (!launched) return refusal('not-dispatched');
       if (stopped || generation !== this.generation || !current() || remaining() < 1 ||
           code !== 0 || prefix.length !== readiness.length) return refusal('possible');
+      if (receive) return {dispatch: 'possible', stdout: null, wrote, streamed: true};
       const buffer = Buffer.concat(chunks);
       return {dispatch: 'possible', stdout: buffer.subarray(readiness.length), wrote};
     } finally {

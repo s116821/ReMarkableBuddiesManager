@@ -336,11 +336,15 @@ def drive_report(report, expected):
             drive_check(drive_matches(current['slot'], expected['desired']))
 
 
-def backup_read_request(body, budget_ms):
+def backup_read_request(body, budget_ms, *, download=False):
     value = parse(body, MAX_BACKUP_READ_INPUT)
     action = value.get('action') if isinstance(value, dict) else None
     fields = 'action budget_ms control_version expected_mode operation'
-    if action == 'list':
+    if download:
+        if action != 'download' or not digest(value.get('revision')) or not digest(value.get('marker_sha256')):
+            raise ValueError('backup transfer selection refused')
+        fields += ' revision marker_sha256'
+    elif action == 'list':
         if 'cursor' in value:
             fields += ' cursor'
             if not digest(value['cursor']):

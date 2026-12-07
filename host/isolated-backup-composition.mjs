@@ -5,13 +5,13 @@ import {IsolatedBackupHost} from './isolated-backup-host.mjs';
 import {IsolatedBackupStaging} from './isolated-backup-staging.mjs';
 import {IsolatedBackupVerifier} from './isolated-backup-verifier.mjs';
 
-// Trusted host composition. Product entry points leave the read and stage
-// inputs absent until the applicable installed and namespace qualification.
+// Only packaged host entry points provide the installed oracle and its private
+// staging parent. The connected tablet owns provider qualification and reads.
 export function createIsolatedBackupComposition({hostRoot, store = new DriveStore(),
   driveAuth, openTabletRead, stagingParent = null, excludedRoots = []}) {
-  const coordinator = driveAuth && stagingParent ? new IsolatedBackupDownload({
+  const coordinator = (driveAuth || openTabletRead) && stagingParent ? new IsolatedBackupDownload({
     staging: new IsolatedBackupStaging({python: store.python, parent: stagingParent,
-      excludedRoots: [store.root, ...excludedRoots]}),
+      excludedRoots: [store.root, ...excludedRoots], createParent: !!openTabletRead}),
     verifier: new IsolatedBackupVerifier({resourceRoot: path.join(hostRoot, 'buddy-oracle'), python: store.python}),
   }) : null;
   let closing;

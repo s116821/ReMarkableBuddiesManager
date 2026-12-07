@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'host'))
 import local_mode_choice_transport as q
+import isolated_backup_transfer as transfer
 
 BOOT = '11111111-1111-4111-8111-111111111111'
 ORIGINAL = {'operation': BOOT, 'expected': {'actor': BOOT, 'sha256': 'a'*64}, 'choice': {'kind': 'local-only'}}
@@ -132,6 +133,44 @@ class Transport(unittest.TestCase):
             channel.eof_received = True
             with self.assertRaises(ValueError):
                 q.execute(wrong, v)
+
+    def test_isolated_transfer_fixed_command_streams_only_the_bound_request(self):
+        body = {'control_version': 1, 'operation': BOOT, 'action': 'download',
+                'expected_mode': ORIGINAL['expected'], 'revision': 'a' * 64, 'marker_sha256': 'd' * 64}
+        value = {**REQUEST, 'budget_ms': 30000, 'body': body}
+        del value['selector'], value['input_base64']
+        admitted = transfer.controls(json.dumps(value).encode())
+        with self.assertRaises(ValueError):
+            transfer.controls(json.dumps({**value, 'body': {**body, 'marker_sha256': 'arbitrary'}}).encode())
+        with self.assertRaises(ValueError):
+            transfer.controls(json.dumps({**value, 'body': {**body, 'expected_path': '/synthetic'}}).encode())
+
+        remote = b'{"status":"streaming"}\n' + b'\x00\xff\n' * 12000
+        transport, channel = self.channel(remote)
+        channel.send.side_effect = lambda data: len(data)
+        channel.eof_received = True
+        channel.closed = False
+        received = []
+        with patch.object(q.shared, 'inspect', return_value={'boot_id': BOOT}) as observed:
+            transfer.execute(transport, admitted, time.monotonic() + 30, received.append)
+        self.assertEqual(observed.call_count, 2)
+        self.assertEqual(b''.join(received), remote)
+        channel.exec_command.assert_called_once_with(q.PREFIX + 'download-isolated-backup --sync-mode-input -')
+        sent = json.loads(channel.send.call_args.args[0])
+        self.assertGreater(sent.pop('budget_ms'), 0)
+        self.assertEqual(sent, body)
+        channel.shutdown_write.assert_called_once()
+        channel.close.assert_called_once()
+
+        for code, eof, change in [(1, True, False), (0, False, False), (0, True, True)]:
+            transport, channel = self.channel(remote, code=code)
+            channel.send.side_effect = lambda data: len(data)
+            channel.eof_received = eof
+            channel.closed = not eof
+            with patch.object(q.shared, 'inspect', side_effect=[{'boot_id': BOOT},
+                                                               {'boot_id': COLLECTION if change else BOOT}]):
+                with self.assertRaises((ValueError, q.shared.Refusal)):
+                    transfer.execute(transport, admitted, time.monotonic() + 30, lambda _: None)
 
     def test_drive_opens_only_the_existing_fixed_selector_and_preserves_exact_bytes(self):
         raw_credential = json.dumps(drive_credential()).encode()

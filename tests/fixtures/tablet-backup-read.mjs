@@ -1,5 +1,7 @@
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {STAGE_INVENTORY_DOMAIN} from '../../host/isolated-stage-transport.mjs';
 import {tablet} from './first-configuration.mjs';
 
 const sha256 = value => createHash('sha256').update(value).digest('hex');
@@ -16,12 +18,23 @@ const response = (value, status = 'reported') => ({contract_version: 1, status: 
 const base = (operation, status, data = null) => ({report_version: 1, operation, status, incomplete: status === 'unavailable',
   activation_performed: false, data});
 
-export function backupReadFixture(size = 2) {
+export function backupReadFixture(size = 2, corpusName = null) {
+  const root = corpusName ? new URL('./isolated-backup-actual/' + corpusName + '/', import.meta.url) : null;
+  const read = name => readFileSync(new URL(name, root));
+  const originalMarker = root ? read('isolated-backup.json') : marker;
+  const refs = JSON.parse(originalMarker);
+  const selectedHash = sha256(originalMarker);
+  const members = root ? [
+    read('data/backup.json'),
+    ...JSON.parse(read('data/backup.json')).objects.map(row => row.sha256).sort().map(id => read('data/objects/' + id)),
+    read('portable-configuration.json'), originalMarker,
+  ] : [];
+  const downloads = [];
   const requests = [];
   let scenario = 'available';
   let adjust = value => value;
   const catalogue = Array.from({length: size}, (_, ordinal) => ({
-    reference: sha256('revision ' + ordinal), marker_sha256: ordinal === size - 1 ? markerHash : sha256('marker ' + ordinal),
+    reference: sha256('revision ' + ordinal), marker_sha256: ordinal === size - 1 ? selectedHash : sha256('marker ' + ordinal),
   }));
 
   const observer = {
@@ -69,11 +82,50 @@ export function backupReadFixture(size = 2) {
         assert.equal(input.action, 'select');
         assert.equal(input.cursor, undefined);
         assert.equal(input.revision, catalogue.at(-1).reference);
-        result = {...bound, ...identity, outcome: 'selected', revision: catalogue.at(-1), marker_b64: marker.toString('base64'),
-          data_backup, portable_configuration};
+        result = {...bound, ...identity, outcome: 'selected', revision: catalogue.at(-1), marker_b64: originalMarker.toString('base64'),
+          data_backup: refs.data_backup, portable_configuration: refs.portable_configuration};
       }
       return response({...base(request.selector, 'ok'), isolated_backup_read: adjust(structuredClone(result), input)});
     },
+    async streamIsolatedBackup(request, bounds, receive) {
+      assert.ok(root);
+      assert.equal(request.connection_id, tablet.connection_id);
+      assert.equal(request.boot_id, tablet.boot_id);
+      const body = request.body;
+      assert.deepEqual(body, {control_version: 1, action: 'download', operation: body.operation, expected_mode: token,
+        revision: catalogue.at(-1).reference, marker_sha256: selectedHash});
+      downloads.push(body.operation);
+      const count = Buffer.alloc(4);
+      count.writeUInt32BE(members.length - 3);
+      const inventory = createHash('sha256').update(STAGE_INVENTORY_DOMAIN).update(count);
+      const descriptors = members.map(bytes => {
+        const descriptor = Buffer.alloc(40);
+        descriptor.writeBigUInt64BE(BigInt(bytes.length));
+        descriptor.write(sha256(bytes), 8, 32, 'hex');
+        inventory.update(descriptor);
+        return descriptor;
+      });
+      const header = {report_version: 1, operation: 'download-isolated-backup', status: 'streaming',
+        request_operation: body.operation, ...identity, revision: catalogue.at(-1),
+        inventory_sha256: inventory.digest('hex'), object_count: members.length - 3,
+        payload_bytes: members.reduce((size, bytes) => size + bytes.length, 0)};
+      if (scenario === 'transfer-mismatched') header.epoch = token.actor;
+      const wire = scenario === 'transfer-auth' ? Buffer.from(JSON.stringify({
+        ...base('download-isolated-backup', 'unavailable'),
+        isolated_backup_read: {operation: body.operation, action: 'download', outcome: 'authorization-required'},
+      }) + '\n') : Buffer.concat([Buffer.from(JSON.stringify(header) + '\n'),
+        ...members.flatMap((bytes, index) => [descriptors[index], bytes])]);
+      async function* chunks() {
+        const bytes = scenario === 'transfer-short' ? wire.subarray(0, -1) : wire;
+        for (let offset = 0; offset < bytes.length; offset += 73) {
+          bounds.signal.throwIfAborted();
+          yield bytes.subarray(offset, offset + 73);
+        }
+        if (scenario === 'transfer-trailing') yield Buffer.from('trailer');
+      }
+      await receive(chunks());
+      return {wrote: true, streamed: scenario !== 'transfer-exit-failure'};
+    },
   };
-  return {observer, requests, catalogue, setScenario: value => { scenario = value; }, adjust: callback => { adjust = callback; }};
+  return {observer, requests, catalogue, downloads, selectedHash, setScenario: value => { scenario = value; }, adjust: callback => { adjust = callback; }};
 }

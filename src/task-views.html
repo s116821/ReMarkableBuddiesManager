@@ -1056,6 +1056,9 @@
         }
       </div>
       <p role="status" data-testid="cloud-backup-status">{{ app.cloudBackup().message }}</p>
+      @if (app.cloudBackup().cleanupPending) {
+        <p role="alert" class="ui-warning">Manager could not confirm removal of the temporary backup files.</p>
+      }
       @if (app.cloudBackup().backups.length) {
         <ul class="my-3 space-y-4" data-testid="cloud-backup-list">
           @for (backup of app.cloudBackup().backups; track backup.backup) {
@@ -1079,8 +1082,17 @@
       }
       @if (app.cloudBackup().selected; as selected) {
         <p class="my-3 wrap-anywhere" data-testid="cloud-backup-selection">Verified revision marker <code>{{ selected.sha256 }}</code>.</p>
-        <p>Cloud download is unavailable in this preview. To restore an archive you already have, open Export &amp; restore.</p>
-        <button class="ui-button ui-button-secondary" type="button" (click)="app.navigate('backup', 'archives')">Open Export &amp; restore</button>
+        @if (!app.cloudBackup().downloadAttempted) {
+          <button class="ui-button ui-button-primary" type="button" (click)="app.downloadCloudBackup()" [disabled]="!app.canBrowseCloudBackups()">Download and verify</button>
+        }
+        @if (app.cloudBackup().inspection; as inspection) {
+          <p class="mt-3" data-testid="cloud-backup-verification">{{ inspection.manifests }} archive manifests and {{ inspection.objects }} stored objects verified.</p>
+          @if (app.cloudBackup().previewAvailable && inspection.declaredSettings > 0) {
+            <button class="ui-button ui-button-secondary" type="button" (click)="app.reviewCloudBackupPreferences()" [disabled]="!app.canBrowseCloudBackups() || !app.portableAvailable()">Review backup preferences</button>
+          }
+          <p>Buddy data restore requires a tablet in Local-only mode or with no saved mode. To restore a compatible archive you already have, open Export &amp; restore.</p>
+          <button class="ui-button ui-button-secondary" type="button" (click)="app.navigate('backup', 'archives')">Open Export &amp; restore</button>
+        }
       }
     }
   </section>

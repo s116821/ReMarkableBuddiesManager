@@ -12,7 +12,7 @@ import sys
 import uuid
 
 sys.path.insert(0, str(Path(__file__).parent))
-from drive_store import checked_root, exclusive, require, windows_check_handle, windows_private_attributes
+from drive_store import checked_root, create_private_root, exclusive, require, windows_check_handle, windows_private_attributes
 from windows_resource_handle import checked_handle
 
 MIB = 1024 * 1024
@@ -97,7 +97,7 @@ def win_delete(handle):
 
 
 class Broker:
-    def __init__(self, parent, exclusions, stack):
+    def __init__(self, parent, exclusions, stack, create_parent=False):
         require(sys.platform in ('linux', 'win32'))
         self.windows = sys.platform == 'win32'
         self.parent = lexical_root(parent)
@@ -107,6 +107,10 @@ class Broker:
             for candidate in (protected, protected.resolve()):
                 require(self.parent != candidate and candidate not in self.parent.parents
                         and self.parent not in candidate.parents)
+        if create_parent and not self.parent.exists():
+            require(self.parent.name == 'backup-staging')
+            reject_links(self.parent)
+            require(create_private_root(self.parent) is not None)
         # Hold the Windows ancestor chain against rename for this entire stage.
         if self.windows:
             for directory in reversed((self.parent, *self.parent.parents)):
@@ -464,11 +468,12 @@ class Broker:
 
 def main():
     try:
-        parent, exclusions = sys.argv[1:]
+        parent, exclusions, *options = sys.argv[1:]
+        require(options in ([], ['create-parent']))
         excluded = json.loads(exclusions)
         require(type(excluded) is list and 1 <= len(excluded) <= 16)
         with ExitStack() as stack:
-            broker = Broker(parent, excluded, stack)
+            broker = Broker(parent, excluded, stack, bool(options))
             # A killed parent/child may leave residue. A later process does not
             # adopt or scavenge it. Normal EOF attempts checked owned teardown.
             try:

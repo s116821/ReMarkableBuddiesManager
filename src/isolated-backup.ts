@@ -46,6 +46,10 @@ const downloadLabels: Record<IsolatedBackupDownloadResult['status'], string> = {
   incomplete: 'Backup download was incomplete. Run a new scan to try again.',
   invalidated: 'Backup download was cancelled or expired.',
   'insufficient-space': 'There is not enough space to download this backup.',
+  unsupported: 'This version of Buddy cannot download cloud backups.',
+  unqualified: 'Cloud download is unavailable with this tablet’s current Drive setup.',
+  'authorization-required': 'Buddy needs valid Google Drive authorization. Check the tablet’s Google Drive connection.',
+  'tablet-busy': 'Buddy storage is in use. Scan again after tablet maintenance is available.',
   'verification-failed': 'Manager could not verify the downloaded backup.',
   busy: 'Another backup download is still running.',
 };
