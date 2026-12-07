@@ -317,7 +317,7 @@ try {
     await verifyTabletDrive(page, {...browserTablet, replies: capture.replies}, 'browser');
   } finally { capture.detach(); }
 } finally { await browser.close(); await helper.close(); }
-const connectedPeer = connectedDriveFixture({isolated: true});
+const connectedPeer = connectedDriveFixture({isolated: true, fullLegacyBindings: true});
 const connectedHelper = await startHelper({root: path.resolve('dist/manager/browser'), observer: connectedPeer.observer,
   backupComposition: createIsolatedBackupComposition({hostRoot: path.resolve('host'), store: connectedPeer.store, tabletOwnsProvider: true})});
 try {
@@ -351,7 +351,7 @@ try {
     const host = path.join(app.isPackaged ? process.resourcesPath : app.getAppPath(), 'host');
     const {DriveStore} = require(path.join(host, 'drive-store.mjs'));
     const {WiredObserver} = require(path.join(host, 'observer.mjs'));
-    const peer = require(fixturePath).connectedDriveFixture({isolated: true});
+    const peer = require(fixturePath).connectedDriveFixture({isolated: true, fullLegacyBindings: true});
     globalThis.connectedTabletDriveFixture = peer;
     for (const name of ['tabletDriveOperations', 'saveTabletDriveOperations']) {
       DriveStore.prototype[name] = (...args) => peer.store[name](...args);

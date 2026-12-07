@@ -278,12 +278,13 @@ export class TabletDriveSetupHost {
 
   async #begin(request) {
     if (!same(request, this.observer.lastObservation)) return this.#value('unavailable');
+    const connected = request.intent === 'connect' && this.connectedConsent;
     if (this.#setup?.state === 'finish-unconfirmed' && same(this.#setup.sample, request)) {
       return this.#value('finish-unconfirmed', this.#setup);
     }
     const unresolved = [...this.#records.values()].find(record => record.sample.connection_id === request.connection_id);
     if (unresolved) return this.#value('unknown', unresolved);
-    if (this.#records.size >= 8) return this.#value('capacity');
+    if (!connected && this.#records.size >= 8) return this.#value('capacity');
     if (this.#active) return this.#value('busy');
     this.invalidate();
     const overallDeadline = this.now() + this.budgetMs;
@@ -296,13 +297,16 @@ export class TabletDriveSetupHost {
         const mode = parseLocalModeReport(await this.#raw('inspect', null, setup.sample, deadline), 'inspect');
         if (this.#stale(token, epoch)) return this.#value('invalidated');
         if (mode.status !== 'ok' || mode.incomplete || !['local-only', 'isolated-backup'].includes(mode.current.kind)) refuse();
+        if (connected) {
+          setup.expectedMode = mode.token;
+          return null;
+        }
         const report = await this.#credential({control_version: 1, action: 'inspect', expected_mode: mode.token}, setup, deadline);
         if (this.#stale(token, epoch)) return this.#value('invalidated');
         if (report.outcome !== 'observed') return this.#value(report.outcome === 'busy' ? 'busy' : report.outcome === 'unsupported' ? 'unsupported' : 'unavailable');
         setup.original = structuredClone(report.current);
         setup.current = structuredClone(report.current);
         if (!this.#hasBindingCapacity(setup)) return this.#value('capacity');
-        if (request.intent === 'connect' && this.connectedConsent) return null;
         if (request.intent === 'connect') {
           const original = setup.original;
           if (original.slot.kind === 'present') setup.collection = original.slot.collection;
@@ -324,7 +328,7 @@ export class TabletDriveSetupHost {
     if (inspected) { if (this.#setup === setup) this.invalidate(); return inspected; }
     if (this.#setup !== setup) return this.#value('invalidated');
     if (request.intent === 'remove') return this.#value('ready', setup, true);
-    if (this.connectedConsent) return this.#beginConsent(setup, overallDeadline);
+    if (connected) return this.#beginConsent(setup, overallDeadline);
     const epoch = this.#epoch;
     try {
       const pending = this.driveAuth.beginTabletAuthorization();
@@ -363,10 +367,11 @@ export class TabletDriveSetupHost {
       const result = await this.#owned(setup, 'begin-consent', async (token, generation, deadline) => {
         try {
           const report = await this.#credential({control_version: 1, action: 'begin-consent',
-            operation: setup.operation, expected_mode: setup.original.mode_token, redirect_port: listener.port}, setup, deadline);
+            operation: setup.operation, expected_mode: setup.expectedMode, redirect_port: listener.port}, setup, deadline);
           if (this.#stale(token, generation)) return this.#value('invalidated');
           if (report.outcome !== 'consent-required') return this.#value(this.#fromConsentOutcome(report));
-          if (!isDeepStrictEqual(report.current, setup.original)) refuse();
+          setup.original = report.current;
+          setup.current = report.current;
           const expires = report.consent.expires_at_unix_seconds * 1000;
           const remaining = Math.min(600000, expires - this.wallNow());
           if (remaining <= 0) return this.#value('expired');

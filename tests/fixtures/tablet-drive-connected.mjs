@@ -3,8 +3,16 @@ import {fixture, hash, id} from './tablet-drive-setup.mjs';
 
 export const fixtureScope = 'https://www.googleapis.com/auth/drive.appdata';
 
-export function connectedDriveFixture({loseFinish = false, isolated = false} = {}) {
-  const f = fixture({present: isolated, isolated});
+export function connectedDriveFixture({loseFinish = false, isolated = false,
+  missingTabletGrant = false, wrongAccount = false, fullLegacyBindings = false} = {}) {
+  const f = fixture({present: isolated && !missingTabletGrant, isolated});
+  if (fullLegacyBindings) {
+    const bindings = Array.from({length: 8}, (_, index) => ({
+      connection_id: hash(`past connection ${index}`), device: id(100 + index),
+      collection: id(200 + index), binding_sha256: hash(`past binding ${index}`),
+    }));
+    assert.equal(f.store.saveTabletDriveOperations({version: 1, originals: [], bindings}, null).committed, true);
+  }
   const run = f.observer.run.bind(f.observer);
   const actions = [];
   let callback, originalOperation;
@@ -36,23 +44,31 @@ export function connectedDriveFixture({loseFinish = false, isolated = false} = {
     assert.equal(input.control_version, 1);
     if (input.action === 'begin-consent') {
       assert.deepEqual(input.expected_mode, f.original.mode_token);
-      originalOperation = input.operation;
-      callback = `http://127.0.0.1:${input.redirect_port}/oauth/callback`;
-      const authorization = new URL('https://accounts.google.com/o/oauth2/v2/auth');
-      authorization.search = new URLSearchParams({
-        client_id: 'synthetic-client.apps.googleusercontent.com', redirect_uri: callback,
-        response_type: 'code', scope: fixtureScope, access_type: 'offline', prompt: 'consent',
-        state, code_challenge: 'b'.repeat(43), code_challenge_method: 'S256',
-      }).toString();
-      observe('consent-required');
-      report.consent = {authorization_url: authorization.href, expires_at_unix_seconds: Math.floor(Date.now() / 1000) + 600};
+      if (isolated && missingTabletGrant) {
+        report.outcome = 'conflict';
+      } else {
+        originalOperation = input.operation;
+        callback = `http://127.0.0.1:${input.redirect_port}/oauth/callback`;
+        const authorization = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+        authorization.search = new URLSearchParams({
+          client_id: 'synthetic-client.apps.googleusercontent.com', redirect_uri: callback,
+          response_type: 'code', scope: fixtureScope, access_type: 'offline', prompt: 'consent',
+          state, code_challenge: 'b'.repeat(43), code_challenge_method: 'S256',
+        }).toString();
+        observe('consent-required');
+        report.consent = {authorization_url: authorization.href, expires_at_unix_seconds: Math.floor(Date.now() / 1000) + 600};
+      }
     } else if (input.action === 'finish-consent') {
       assert.deepEqual(input, {control_version: 1, action: 'finish-consent', operation: originalOperation,
         state, code: 'one-synthetic-code'});
-      if (!isolated) f.original.slot = {kind: 'present', sha256: hash('tablet-owned-fixture'), metadata_sha256: hash('metadata'),
-        binding_sha256: hash('tablet-binding'), collection: id(9)};
-      if (loseFinish) throw Error('Synthetic lost Finish reply');
-      stateReport(true);
+      if (wrongAccount) {
+        report.outcome = 'conflict';
+      } else {
+        if (!isolated) f.original.slot = {kind: 'present', sha256: hash('tablet-owned-fixture'), metadata_sha256: hash('metadata'),
+          binding_sha256: hash('tablet-binding'), collection: id(9)};
+        if (loseFinish) throw Error('Synthetic lost Finish reply');
+        stateReport(true);
+      }
     } else if (input.action === 'cancel-consent') {
       assert.equal(input.operation, originalOperation);
       observe('cancelled');

@@ -62,13 +62,44 @@ test('connected cancellation retires only the original tablet consent operation'
   assert.deepEqual(peer.actions, ['begin-consent', 'cancel-consent']);
 });
 
+test('isolated backup reconnect asks the tablet even when legacy desktop bindings are full', async t => {
+  const peer = connectedDriveFixture({isolated: true, wrongAccount: true, fullLegacyBindings: true});
+  const grant = structuredClone(peer.original.slot);
+  const old = structuredClone(peer.store.value);
+  const host = new TabletDriveSetupHost({observer: peer.observer, connectedConsent: true, store: peer.store});
+  t.after(() => host.dispose());
+  const {tablet_drive} = await host.request({action: 'begin', intent: 'connect', ...identity});
+  assert.equal(tablet_drive.state, 'authorizing');
+  assert.equal(await peer.callback(), 200);
+  const result = await settled(host, tablet_drive.reference);
+  assert.equal(result.state, 'refused');
+  assert.equal(result.account, null);
+  assert.deepEqual(peer.actions, ['begin-consent', 'finish-consent']);
+  assert.deepEqual(peer.calls.map(call => call.selector), ['inspect']);
+  assert.deepEqual(peer.original.slot, grant);
+  assert.deepEqual(peer.store.value, old);
+  assert.equal(peer.auth.takes, 0);
+});
+
+test('isolated backup with a missing tablet grant uses the tablet refusal', async t => {
+  const peer = connectedDriveFixture({isolated: true, missingTabletGrant: true});
+  const host = new TabletDriveSetupHost({observer: peer.observer, connectedConsent: true, store: peer.store});
+  t.after(() => host.dispose());
+  const {tablet_drive} = await host.request({action: 'begin', intent: 'connect', ...identity});
+  assert.equal(tablet_drive.state, 'refused');
+  assert.equal(tablet_drive.authorizationUrl, null);
+  assert.deepEqual(peer.actions, ['begin-consent']);
+  assert.deepEqual(peer.calls.map(call => call.selector), ['inspect']);
+  assert.equal(peer.store.value, null);
+});
+
 test('connected preflight and consent creation share the wired deadline', async t => {
   const peer = connectedDriveFixture();
   const run = peer.observer.run.bind(peer.observer);
   let time = 0;
   peer.observer.run = async (action, envelope) => {
     const report = await run(action, envelope);
-    if (envelope.selector === 'drive-credential') time = 999.9;
+    if (envelope.selector === 'inspect') time = 999.9;
     return report;
   };
   const host = new TabletDriveSetupHost({observer: peer.observer, connectedConsent: true, store: peer.store,
