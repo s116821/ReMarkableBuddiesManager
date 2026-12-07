@@ -1,0 +1,79 @@
+import {createHash} from 'node:crypto';
+import assert from 'node:assert/strict';
+import {tablet} from './first-configuration.mjs';
+
+const sha256 = value => createHash('sha256').update(value).digest('hex');
+const identity = {device: '11000000-0000-0000-0000-000000000001',
+  backup: '22000000-0000-0000-0000-000000000001', epoch: '33000000-0000-0000-0000-000000000001'};
+export const token = {actor: '44000000-0000-0000-0000-000000000001', sha256: 'e'.repeat(64)};
+const data_backup = {bytes: 147, sha256: 'c'.repeat(64)};
+const portable_configuration = {bytes: 312, sha256: 'd'.repeat(64)};
+const marker = Buffer.from(JSON.stringify({portable_configuration, isolated_backup_version: 1, data_backup}, null, 1) + '\n');
+export const markerHash = sha256(marker);
+
+const response = (value, status = 'reported') => ({contract_version: 1, status: 'observed', observation: tablet,
+  local_mode_raw: {status, stdout_base64: value ? Buffer.from(JSON.stringify(value) + '\n').toString('base64') : null}});
+const base = (operation, status, data = null) => ({report_version: 1, operation, status, incomplete: status === 'unavailable',
+  activation_performed: false, data});
+
+export function backupReadFixture(size = 2) {
+  const requests = [];
+  let scenario = 'available';
+  let adjust = value => value;
+  const catalogue = Array.from({length: size}, (_, ordinal) => ({
+    reference: sha256('revision ' + ordinal), marker_sha256: ordinal === size - 1 ? markerHash : sha256('marker ' + ordinal),
+  }));
+
+  const observer = {
+    lastObservation: null,
+    async observe() {
+      this.lastObservation = structuredClone(tablet);
+      return {contract_version: 1, status: 'observed', observation: this.lastObservation};
+    },
+    cancel() { return {contract_version: 1, status: 'cancelled', observation: null}; },
+    async run(action, request) {
+      assert.equal(action, 'local-mode-choice');
+      assert.equal(request.connection_id, tablet.connection_id);
+      assert.equal(request.boot_id, tablet.boot_id);
+      if (request.selector === 'inspect') {
+        assert.equal(request.input_base64, null);
+        const data = {receipt: null, receipt_status: null, current_snapshot: {
+          device: identity.device, epoch: identity.epoch, token, mode: scenario === 'local' ? {kind: 'local-only'} :
+            {kind: 'isolated-backup', backup: identity.backup, binding_sha256: 'f'.repeat(64)},
+        }};
+        return response(base('inspect', scenario === 'inspect-busy' ? 'busy' : 'ok', scenario === 'inspect-busy' ? null : data));
+      }
+      assert.equal(request.selector, 'read-isolated-backup');
+      const input = JSON.parse(Buffer.from(request.input_base64, 'base64'));
+      assert.equal(input.control_version, 1);
+      assert.deepEqual(input.expected_mode, token);
+      assert.ok(input.budget_ms > 0 && input.budget_ms < request.budget_ms);
+      requests.push(input);
+      if (scenario === 'old') return response(null, 'unsupported');
+
+      const bound = {action: input.action, operation: input.operation};
+      if (scenario === 'unqualified') return response({...base(request.selector, 'unsupported'),
+        isolated_backup_read: {...bound, outcome: 'provider-binding-unqualified'}});
+      if (scenario === 'authorization-required') return response({...base(request.selector, 'unavailable'),
+        isolated_backup_read: {...bound, outcome: 'authorization-required'}});
+      if (scenario === 'busy') return response(base(request.selector, 'busy'));
+      let result;
+      if (input.action === 'list') {
+        assert.equal(input.revision, undefined);
+        const offset = input.cursor ? catalogue.findIndex(row => row.reference === input.cursor) + 1 : 0;
+        if (input.cursor) assert.ok(offset > 0);
+        const revisions = catalogue.slice(offset, offset + 64);
+        result = {...bound, ...identity, outcome: 'listed', revisions,
+          next_cursor: offset + revisions.length < catalogue.length ? revisions.at(-1).reference : null};
+      } else {
+        assert.equal(input.action, 'select');
+        assert.equal(input.cursor, undefined);
+        assert.equal(input.revision, catalogue.at(-1).reference);
+        result = {...bound, ...identity, outcome: 'selected', revision: catalogue.at(-1), marker_b64: marker.toString('base64'),
+          data_backup, portable_configuration};
+      }
+      return response({...base(request.selector, 'ok'), isolated_backup_read: adjust(structuredClone(result), input)});
+    },
+  };
+  return {observer, requests, catalogue, setScenario: value => { scenario = value; }, adjust: callback => { adjust = callback; }};
+}

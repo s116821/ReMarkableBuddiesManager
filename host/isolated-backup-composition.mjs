@@ -8,7 +8,7 @@ import {IsolatedBackupVerifier} from './isolated-backup-verifier.mjs';
 // Trusted host composition. Product entry points leave the read and stage
 // inputs absent until the applicable installed and namespace qualification.
 export function createIsolatedBackupComposition({hostRoot, store = new DriveStore(),
-  driveAuth, stagingParent = null, excludedRoots = []}) {
+  driveAuth, openTabletRead, stagingParent = null, excludedRoots = []}) {
   const coordinator = driveAuth && stagingParent ? new IsolatedBackupDownload({
     staging: new IsolatedBackupStaging({python: store.python, parent: stagingParent,
       excludedRoots: [store.root, ...excludedRoots]}),
@@ -22,7 +22,7 @@ export function createIsolatedBackupComposition({hostRoot, store = new DriveStor
     if (!coordinator) return {status: 'unavailable', inspection: null, cleanupPending: false};
     return coordinator.download(capture);
   }
-  const isolatedBackup = new IsolatedBackupHost({driveAuth, downloadSelection,
+  const isolatedBackup = new IsolatedBackupHost({driveAuth, openTabletRead, downloadSelection,
     releaseSelection: (operation, reference) => coordinator?.release(operation, reference)});
 
   const sourceHandoff = (operation, reference, current) => async (consume, signal) => {

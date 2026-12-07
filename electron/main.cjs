@@ -5,12 +5,12 @@ const { pathToFileURL } = require('node:url');
 const GUIDE = 'https://github.com/s116821/RemarkableBuddiesDocs';
 const browserHelperMode = app.isPackaged && process.argv.slice(1).includes('--browser-helper');
 
-async function runBrowserHelper(hostRoot, backupComposition) {
+async function runBrowserHelper(hostRoot) {
   let helper, quitting = false, stopped = false, stopping;
   const stop = (code = 0) => stopping ??= Promise.resolve().then(async () => {
     let cleanupPending;
     try {
-      const result = await (helper ? helper.close() : backupComposition.dispose());
+      const result = await helper?.close();
       cleanupPending = result?.cleanupPending;
     } catch (error) {
       cleanupPending = error?.cleanupPending;
@@ -29,7 +29,7 @@ async function runBrowserHelper(hostRoot, backupComposition) {
     const { startHelper } = await import(pathToFileURL(path.join(hostRoot, 'browser-helper.mjs')).href);
     const root = path.join(app.getAppPath(), 'dist', 'manager', 'browser');
     if (!(await stat(path.join(root, 'index.html'))).isFile()) throw Error('Missing browser UI');
-    helper = await startHelper({ root, backupComposition });
+    helper = await startHelper({ root });
   })();
   const quit = () => { void startup.then(() => stop(), () => stop(1)); };
   app.on('before-quit', event => {
@@ -61,10 +61,10 @@ app.setName('ReMarkableBuddies Manager');
 if (process.env.MANAGER_TEST === '1' && process.env.MANAGER_TEST_PROFILE) app.setPath('userData', process.env.MANAGER_TEST_PROFILE);
 app.whenReady().then(async () => {
   const hostRoot = app.isPackaged ? path.join(process.resourcesPath, 'host') : path.join(__dirname, '../host');
+  if (browserHelperMode) return runBrowserHelper(hostRoot);
   const {createIsolatedBackupComposition} =
     await import(pathToFileURL(path.join(hostRoot, 'isolated-backup-composition.mjs')).href);
-  const backupComposition = createIsolatedBackupComposition({hostRoot});
-  if (browserHelperMode) return runBrowserHelper(hostRoot, backupComposition);
+  const {TabletBackupReadPort} = await import(pathToFileURL(path.join(hostRoot, 'tablet-backup-read.mjs')).href);
   const { WiredObserver, validateResult } = await import(pathToFileURL(path.join(hostRoot, 'observer.mjs')).href);
   const { parseMemoryInspectionRequest, parseMemoryInspectionResult } = await import(pathToFileURL(path.join(hostRoot, 'memory-inspection.mjs')).href);
   const { parseSavedConfigurationRequest, parseSavedConfigurationResult } = await import(pathToFileURL(path.join(hostRoot, 'saved-configuration.mjs')).href);
@@ -148,6 +148,8 @@ app.whenReady().then(async () => {
   localMode=new LocalModeChoiceHost({observer:rawObserver,io,beforeIO:()=>invalidatePeers(localMode)});
   isolatedRoot=new IsolatedRootHost({observer:rawObserver,io,beforeIO:()=>invalidatePeers(isolatedRoot),
     hasUnconfirmedBackup:connectionId=>localMode.hasUnconfirmedBackup(connectionId)});
+  const tabletBackup = new TabletBackupReadPort({observer: rawObserver, io});
+  const backupComposition = createIsolatedBackupComposition({hostRoot, openTabletRead: signal => tabletBackup.open(signal)});
   const {store, isolatedBackup} = backupComposition;
   tabletDrive = new TabletDriveSetupHost({observer: rawObserver, store, connectedConsent: true, io, beforeIO: () => invalidatePeers(tabletDrive)});
   const {IsolatedBackupPreferences, isManagerMainFrame, watchBackupDocument,
@@ -172,12 +174,17 @@ app.whenReady().then(async () => {
   const backupDocument = watchBackupDocument(window, original => {
     void backupPreferences.invalidate(original);
     void firstConfiguration.invalidate(original);
-    observer.cancel();
+    tabletBackup.disconnect();
     isolatedBackup.invalidate();
+    observer.cancel();
   });
-  for (const action of ['observe', 'cancel', 'inspectOwned', 'inspectRuntime']) ipcMain.handle(`manager:${action}`, (event, ...args) => {
+  for (const action of ['observe', 'cancel', 'inspectOwned', 'inspectRuntime']) ipcMain.handle(`manager:${action}`, async (event, ...args) => {
     if (!authorized(event, args)) throw new Error('Observation caller refused');
-    return observer[action]();
+    if (action === 'cancel') {
+      tabletBackup.disconnect();
+      isolatedBackup.invalidate();
+    }
+    return action === 'observe' ? tabletBackup.observe(() => observer.observe()) : observer[action]();
   });
   ipcMain.handle('manager:download', (event, ...args) => {
     if (!authorized(event, []) || args.length !== 1) throw new Error('Download caller refused');

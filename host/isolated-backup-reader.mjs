@@ -69,7 +69,7 @@ function orderedRevisions(root, markers) {
   return chain;
 }
 
-function markerComponents(raw, expected) {
+export function markerComponents(raw, expected) {
   if (raw.length !== expected.bytes || createHash('sha256').update(raw).digest('hex') !== expected.sha256) fail('invalid');
   const marker = json(raw);
   if (keys(marker) !== 'data_backup,isolated_backup_version,portable_configuration') fail('invalid');

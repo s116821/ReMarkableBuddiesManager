@@ -11,6 +11,7 @@ const downloadReply = (operation, status, inspection = null, cleanupPending = fa
 
 export class IsolatedBackupHost {
   #driveAuth;
+  #openTabletRead;
   #session = null;
   #scan = null;
   #selection = null;
@@ -22,8 +23,9 @@ export class IsolatedBackupHost {
   #pending = new Set();
   #disposal;
 
-  constructor({driveAuth, downloadSelection, releaseSelection}) {
+  constructor({driveAuth, openTabletRead, downloadSelection, releaseSelection}) {
     this.#driveAuth = driveAuth;
+    this.#openTabletRead = openTabletRead;
     this.#downloadSelection = downloadSelection;
     this.#releaseSelection = releaseSelection;
   }
@@ -56,7 +58,7 @@ export class IsolatedBackupHost {
 
   #validateSession() {
     const session = this.#session;
-    if (session?.binding && !session.binding.isCurrent() && this.#session === session) this.#clear();
+    if (session?.current && !session.current() && this.#session === session) this.#clear();
     const selected = this.#selection;
     if (selected?.status === 'selected' && !session?.reader.isSelectionCurrent(selected.selection.reference)) {
       // An expired marker need not discard the current metadata inspection.
@@ -95,6 +97,7 @@ export class IsolatedBackupHost {
         selected.operation !== operation || selected.selection.reference !== reference) {
       return downloadReply(operation, 'invalidated');
     }
+    if (this.#openTabletRead) return downloadReply(operation, 'invalidated');
     const previous = this.#download;
     if (previous?.operation === operation) return downloadReply(operation, 'invalidated');
     if (this.#active || (previous && !previous.retired)) return downloadReply(operation, 'busy');
@@ -199,11 +202,18 @@ export class IsolatedBackupHost {
   }
 
   async #inspect(attempt) {
+    if (this.#openTabletRead) {
+      const opened = this.#openTabletRead(attempt.controller.signal);
+      if (opened.status !== 'qualified') return reply(opened.status, attempt.id);
+      this.#session = {reader: opened.reader, current: opened.current, controller: attempt.controller};
+      const scan = await opened.reader.inspect();
+      return reply(scan.status, attempt.id, scan.backups);
+    }
     const opened = this.#driveAuth?.openBackupRead(attempt.controller.signal) ?? {status: 'unavailable'};
     if (opened.status !== 'qualified') return reply(opened.status, attempt.id);
     const {binding, signal: authority} = opened;
     const reader = new IsolatedBackupReader({binding});
-    const session = {reader, binding, authority, controller: attempt.controller, invalidate: () => {
+    const session = {reader, binding, authority, current: () => binding.isCurrent(), controller: attempt.controller, invalidate: () => {
       if (this.#session === session) this.#clear();
     }};
     this.#session = session;
@@ -224,12 +234,12 @@ export class IsolatedBackupHost {
   }
 
   selectionSignal(operation, reference) {
-    return this.isSelectionCurrent(operation, reference) ? this.#session.reader.selectionSignal(reference) : null;
+    return this.isSelectionCurrent(operation, reference) ? this.#session.reader.selectionSignal?.(reference) ?? null : null;
   }
 
   readSelection(operation, reference) {
     if (!this.isSelectionCurrent(operation, reference)) return null;
-    return this.#session.reader.readSelection(reference);
+    return this.#session.reader.readSelection?.(reference) ?? null;
   }
 
   canHandoff(operation, reference, format) {

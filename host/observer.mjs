@@ -269,6 +269,7 @@ export class WiredObserver {
     const model = action === 'model-settings';
     const localMode = action === 'local-mode-choice';
     const provisioning = localMode && request?.selector === 'provision-isolated-backup';
+    const backupRead = localMode && request?.selector === 'read-isolated-backup';
     const product = action === 'product-settings';
     const basic = action === 'basic-settings';
     const configuration = action === 'saved-configuration';
@@ -277,9 +278,9 @@ export class WiredObserver {
     const refusal = status => cachePrivate ? {...result(status),[portable?'portable_configuration_raw':storageInitialization?'storage_initialization_raw':ownedV3?'owned_data_v3_raw':handwriting?'handwriting_raw':(selected||notebook)?'archive_raw':restore?'ordinary_restore_raw':management?'conversation_management_raw':conversation?'conversation_inventory_raw':cacheCleanup?'source_cache_cleanup_raw':'source_cache_inventory_raw']:{status:'unavailable',stdout_base64:null}} : modelCredential ? {...result(status),model_credential_raw:{status:'unavailable',stdout_base64:null}} : credential ? {...result(status),credential_reference_raw:{status:'unavailable',stdout_base64:null}} : memorySettings ? {...result(status),memory_settings_raw:{status:'unavailable',stdout_base64:null}} : research ? {...result(status),research_settings_raw:{status:'unavailable',stdout_base64:null}} : archive ? {...result(status),export_raw:{status:'unavailable',stdout_base64:null}} : model ? {...result(status),model_raw:{status:'unavailable',stdout_base64:null}} : localMode ? {...result(status),local_mode_raw:{status:'unavailable',stdout_base64:null}} : product ? {...result(status),product_settings_raw:{status:'unavailable',stdout_base64:null}} : basic ? {...result(status),basic_raw:{status:'unavailable',stdout_base64:null}} : configuration ? {...result(status),saved_configuration:{status:'unavailable',view:null}} : forget ? { ...result(status), forget_raw: { status:'unavailable', stdout_base64:null } } : detail ? { ...result(status), memory_inspection: { status: 'unavailable', view: null } } : saved ? { ...result(status), saved_mode: { status: 'unavailable', view: null } } : memory ? { ...result(status), memory_query: { status: 'unavailable', report: null } } : runtime ? { ...result(status), runtime_identity: null } : personal ? { ...result(status), personalization: { status: 'unavailable', report: null, outcome: request.operation === 'inspect' ? 'read-only' : launched ? 'unknown' : 'not-dispatched' } } : action === 'observe' ? result(status) : { ...result(status), inspection: null };
     if (firstConfigurationBusy) return refusal('observation-unavailable');
     const budgeted = localMode||product||basic||model||archive||research||memorySettings||credential||modelCredential||cachePrivate;
-    const maxBudget = provisioning ? 45000 : 12000;
+    const maxBudget = provisioning || backupRead ? 45000 : 12000;
     if(budgeted&&(!Number.isSafeInteger(request?.budget_ms)||request.budget_ms<1||request.budget_ms>maxBudget))return refusal('observation-unavailable');
-    const observerTimeout = provisioning ? this.provisioningTimeoutMs : this.timeoutMs;
+    const observerTimeout = provisioning || backupRead ? this.provisioningTimeoutMs : this.timeoutMs;
     const waitMs = budgeted ? Math.min(observerTimeout, request.budget_ms) : observerTimeout;
     if (!['linux', 'win32'].includes(this.platform)) return refusal('unsupported-host');
     if (!this.config || !this.python || !path.isAbsolute(this.config) || !path.isAbsolute(this.python)) return refusal('unconfigured');
@@ -295,9 +296,9 @@ export class WiredObserver {
       const chunks = []; let outputBytes = 0, expired = false, oversized = false;
       const timer = setTimeout(() => { expired = true; child.kill('SIGKILL'); }, waitMs);
       child.stdout.on('data', data => {
-        if((modelCredential||cachePrivate||localMode)&&(oversized||expired||generation!==this.generation||outputBytes+data.length>(portable?196608:storageInitialization?24576:ownedV3?49152:handwriting?360448:management?49152:(restore||selected||notebook)?24576:cachePrivate&&!cacheCleanup?16384:24576))){data.fill(0);oversized=true;child.kill('SIGKILL');return;}
+        if((modelCredential||cachePrivate||localMode)&&(oversized||expired||generation!==this.generation||outputBytes+data.length>(portable?196608:storageInitialization?24576:ownedV3?49152:handwriting?360448:management?49152:(restore||selected||notebook)?24576:cachePrivate&&!cacheCleanup?16384:backupRead?49152:24576))){data.fill(0);oversized=true;child.kill('SIGKILL');return;}
         chunks.push(data); outputBytes += data.length;
-        if (outputBytes > (portable ? 196608 : storageInitialization ? 24576 : ownedV3 ? 49152 : handwriting ? 360448 : management ? 49152 : (restore||selected||notebook) ? 24576 : cachePrivate&&!cacheCleanup ? 16384 : localMode || product || basic || model || archive || research || memorySettings || credential || modelCredential || cachePrivate ? 24576 : configuration ? 139264 : forget ? 360448 : detail ? 278528 : saved ? 32768 : personal || memory ? 139264 : runtime || action === 'observe' ? 8192 : 49152)) { oversized = true; child.kill('SIGKILL'); }
+        if (outputBytes > (portable ? 196608 : storageInitialization ? 24576 : ownedV3 ? 49152 : handwriting ? 360448 : management ? 49152 : (restore||selected||notebook) ? 24576 : cachePrivate&&!cacheCleanup ? 16384 : backupRead ? 49152 : localMode || product || basic || model || archive || research || memorySettings || credential || modelCredential || cachePrivate ? 24576 : configuration ? 139264 : forget ? 360448 : detail ? 278528 : saved ? 32768 : personal || memory ? 139264 : runtime || action === 'observe' ? 8192 : 49152)) { oversized = true; child.kill('SIGKILL'); }
       });
       const finish = async code => {
         clearTimeout(timer);
