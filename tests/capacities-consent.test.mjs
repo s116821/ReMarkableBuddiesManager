@@ -4,6 +4,8 @@ import { createServer, request } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { CAPACITIES_REDIRECT, CapacitiesConsent } from '../host/capacities-consent.mjs';
+import {CapacitiesTablet} from '../host/capacities-tablet.mjs';
+import {authorization, capacitiesBeginFixture} from './fixtures/capacities-begin.mjs';
 
 const CODE = 'synthetic-code-fixture';
 const binding = Object.freeze({
@@ -120,6 +122,49 @@ test('production consent waits for the tablet contract and existing tablet acces
     assert.match(observed.connectionRef, /^[a-f0-9]{32}$/);
     assert.equal((await broker.disconnectConnection(observed.connectionRef)).status, 'local-disabled');
   } finally { broker.dispose(); }
+});
+
+test('the production broker accepts only a matching tablet Begin and uses its receipt for one exchange', async t => {
+  let opened;
+  const fixture = capacitiesBeginFixture();
+  const broker = new CapacitiesConsent({tablet: new CapacitiesTablet(fixture),
+    openAuthorization: url => { opened = new URL(url); }});
+  t.after(() => broker.dispose());
+  assert.equal((await broker.begin()).status, 'awaiting-consent');
+  assert.deepEqual(fixture.calls.map(call => call.selector), ['capture', 'begin']);
+  assert.equal(opened.origin + opened.pathname, authorization.authorization_endpoint);
+  assert.equal(opened.searchParams.get('client_id'), authorization.client_id);
+  assert.equal(opened.searchParams.get('redirect_uri'), CAPACITIES_REDIRECT);
+  const callback = new URL(CAPACITIES_REDIRECT);
+  callback.search = new URLSearchParams({state: opened.searchParams.get('state'), code: CODE});
+  assert.equal((await fetch(callback)).status, 400, 'the tablet declared that the callback must include issuer');
+  callback.searchParams.set('iss', authorization.issuer);
+  assert.equal((await fetch(callback)).status, 200);
+  await eventually(broker, 'connected');
+  assert.deepEqual(fixture.calls.map(call => call.selector), ['capture', 'begin', 'capture', 'exchange']);
+  const [,,, sent] = fixture.calls;
+  assert.equal(sent.proof.client_id, authorization.client_id);
+  assert.equal(sent.proof.code, CODE);
+  assert.equal(createHash('sha256').update(sent.proof.verifier).digest('base64url'),
+    opened.searchParams.get('code_challenge'));
+});
+
+test('production unconfigured and invalid tablet receipts never open consent', async () => {
+  for (const [fixtureOptions, expected] of [
+    [{outcome: 'unconfigured'}, 'unconfigured'],
+    [{beginHash: 'd'.repeat(64)}, 'authorization-failed'],
+    [{authorizationFields: {authorization_endpoint: 'https://other.invalid/oauth/authorize'}}, 'authorization-failed'],
+    [{authorizationFields: {scopes: ['api:read']}}, 'authorization-failed'],
+  ]) {
+    const fixture = capacitiesBeginFixture(fixtureOptions);
+    let opens = 0;
+    const broker = new CapacitiesConsent({tablet: new CapacitiesTablet(fixture), openAuthorization: () => { opens++; }});
+    try {
+      assert.equal((await broker.begin()).status, expected);
+      assert.equal(opens, 0);
+      assert.deepEqual(fixture.calls.map(call => call.selector), ['capture', 'begin']);
+    } finally { broker.dispose(); }
+  }
 });
 
 test('exact PKCE callback transfers code only once to the original tablet binding', async t => {

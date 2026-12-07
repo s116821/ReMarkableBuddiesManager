@@ -255,7 +255,7 @@ export class WiredObserver {
     const ceiling = mutation ? 60000 : 12000;
     if (signal?.aborted) return refusal('cancelled', true);
     if (this.#stage) return refusal('observation-unavailable', true);
-    if (!['capture', 'capture-connection', 'exchange', 'status', 'grant-status', 'disconnect'].includes(request?.selector) ||
+    if (!['capture', 'capture-connection', 'begin', 'exchange', 'status', 'grant-status', 'disconnect'].includes(request?.selector) ||
         !Number.isSafeInteger(request.budget_ms) || request.budget_ms < 1 ||
         request.budget_ms > ceiling) return refusal('observation-unavailable', true);
     if (!['linux', 'win32'].includes(this.platform)) return refusal('unsupported-host', true);
@@ -346,8 +346,9 @@ export class WiredObserver {
           const disposition = value[dispositionField];
           if (mutation ? disposition !== 'possibly-sent' && (disposition !== 'not-sent' || value.status === 'observed')
               : disposition !== null) throw Error('Private dispatch identity refused');
-          const captured = ['capture', 'capture-connection'].includes(request.selector) && value.capacities_oauth?.status === 'captured';
-          if (captured ? typeof value.executable_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(value.executable_sha256)
+          const executableObserved = value.status === 'observed' && request.selector === 'begin' ||
+            ['capture', 'capture-connection'].includes(request.selector) && value.capacities_oauth?.status === 'captured';
+          if (executableObserved ? typeof value.executable_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(value.executable_sha256)
               : value.executable_sha256 !== null) throw Error('Private executable identity refused');
           if (value.status === 'observed') {
             if (value.observation.connection_id !== request.binding.connection_id ||

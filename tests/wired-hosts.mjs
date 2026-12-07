@@ -124,7 +124,7 @@ try {
     assert.deepEqual(await page.evaluate(() => Object.keys(window.managerHost.capacitiesAuth).sort()),
       ['begin', 'cancel', 'disconnect', 'inspectConnection', 'reconcile', 'status']);
     assert.deepEqual(await page.evaluate(() => window.managerHost.capacitiesAuth.status()),
-      { contract_version: 1, status: 'unconfigured' });
+      { contract_version: 1, status: 'disconnected' });
     const invalidCapacities = await page.evaluate(async () => {
       const auth = window.managerHost.capacitiesAuth;
       const outcome = promise => promise.then(() => 'accepted', () => 'refused');

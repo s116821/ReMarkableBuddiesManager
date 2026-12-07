@@ -12,6 +12,11 @@ const GRANT_REPORT = [...REPORT, ...ORIGINAL, 'space_id', 'phase', 'grant_sha256
 const GRANT_PHASES = ['absent', 'pending-exchange', 'staged', 'active', 'pending-rotation',
   'local-disabled', 'revocation-pending', 'revoked', 'retired-unconfirmed'];
 const PROOF = ['code', 'verifier', 'client_id', 'redirect_uri', 'resource'];
+const AUTHORIZATION = ['issuer', 'authorization_endpoint', 'client_id', 'redirect_uri', 'resource', 'scopes',
+  'code_challenge_method', 'authorization_response_iss_parameter_supported'];
+const ISSUER = 'https://api.capacities.io';
+const REDIRECT = 'http://127.0.0.1:48761/oauth/capacities/callback';
+const SCOPES = ['api:read', 'api:write', 'offline_access'];
 const keys = (value, fields) => Boolean(value && typeof value === 'object' && !Array.isArray(value)
   && Object.keys(value).length === fields.length && fields.every(key => Object.hasOwn(value, key)));
 const match = (value, expected, fields) => Boolean(value && expected && fields.every(key => value[key] === expected[key]));
@@ -24,8 +29,25 @@ const refuse = () => { throw Error('Capacities tablet operation refused'); };
 function proofValid(value) {
   return keys(value, PROOF) && ascii(value.code, 4096) && ascii(value.client_id, 256)
     && typeof value.verifier === 'string' && /^[A-Za-z0-9._~-]{43,128}$/.test(value.verifier)
-    && value.redirect_uri === 'http://127.0.0.1:48761/oauth/capacities/callback'
-    && value.resource === 'https://api.capacities.io';
+    && value.redirect_uri === REDIRECT && value.resource === ISSUER;
+}
+
+function authorizationReceipt(report, binding) {
+  const ready = report?.status === 'authorization-ready';
+  if (!keys(report, [...REPORT, ...ORIGINAL, ...(ready ? ['authorization'] : [])]) ||
+      report.contract_version !== 1 || !match(report, binding, ORIGINAL) ||
+      !['authorization-ready', 'unconfigured', 'unresolved', 'not-dispatched'].includes(report.status)) refuse();
+  if (!ready) return {status: report.status};
+  const authorization = report.authorization;
+  if (!keys(authorization, AUTHORIZATION) ||
+      ![ISSUER, ISSUER + '/'].includes(authorization.issuer) ||
+      authorization.authorization_endpoint !== ISSUER + '/oauth/authorize' ||
+      !ascii(authorization.client_id, 256) || authorization.redirect_uri !== REDIRECT ||
+      authorization.resource !== ISSUER || !Array.isArray(authorization.scopes) ||
+      authorization.scopes.length !== SCOPES.length || !SCOPES.every((scope, i) => authorization.scopes[i] === scope) ||
+      authorization.code_challenge_method !== 'S256' ||
+      typeof authorization.authorization_response_iss_parameter_supported !== 'boolean') refuse();
+  return {status: report.status, authorization: structuredClone(authorization)};
 }
 
 function captureFacts(report, expected, includeConnection = false) {
@@ -150,6 +172,14 @@ export class CapacitiesTablet {
     context.current = this.#original === context && match(fields, context.binding, CAPTURE)
       && response.executable_sha256 === context.executable_sha256;
     return context.current;
+  }
+
+  async begin(binding, options) {
+    const context = this.#find(binding);
+    if (context.possible) refuse();
+    const response = await this.#owned('begin', context.binding, binding.operation_id, options);
+    if (this.#original !== context || response.executable_sha256 !== context.executable_sha256) refuse();
+    return authorizationReceipt(response.capacities_oauth, context.binding);
   }
 
   async handoff(binding, proof, options) {

@@ -20,7 +20,7 @@ export interface CapacitiesUiState {
 }
 
 export const capacitiesLabels: Record<CapacitiesStatus,string> = {
-  unconfigured: 'Capacities sign-in is unavailable in this build.',
+  unconfigured: 'Capacities sign-in is unavailable on this tablet.',
   unavailable: 'Capacities sign-in status is unavailable.',
   disconnected: 'Capacities is ready to connect.',
   starting: 'Starting Capacities sign-in…',

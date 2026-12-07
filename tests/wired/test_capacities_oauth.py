@@ -34,9 +34,55 @@ PROOF = {
 }
 CAPTURE = {'contract_version': 1, 'status': 'captured',
            **{name: BINDING[name] for name in oauth.CAPTURE_FIELDS.split()}}
+AUTHORIZATION = {
+    'issuer': PROOF['resource'], 'authorization_endpoint': PROOF['resource'] + '/oauth/authorize',
+    'client_id': PROOF['client_id'], 'redirect_uri': PROOF['redirect_uri'], 'resource': PROOF['resource'],
+    'scopes': ['api:read', 'api:write', 'offline_access'], 'code_challenge_method': 'S256',
+    'authorization_response_iss_parameter_supported': True,
+}
 
 
 class CapacitiesTransport(unittest.TestCase):
+    def test_begin_uses_original_binding_and_read_only_command(self):
+        packet = {'selector': 'begin', 'budget_ms': 12000, 'binding': BINDING}
+        value = oauth.request(json.dumps(packet).encode())
+        with self.assertRaises(ValueError):
+            oauth.request(json.dumps(dict(packet, proof=PROOF)).encode())
+        with self.assertRaises(ValueError):
+            oauth.request(json.dumps(dict(packet, budget_ms=12001)).encode())
+        for status in ('authorization-ready', 'unconfigured'):
+            report = {'contract_version': 1, **BINDING, 'status': status}
+            if status == 'authorization-ready':
+                report['authorization'] = AUTHORIZATION
+            transport, sftp, actor = Mock(), Mock(), Mock()
+            transport.open_session.return_value = actor
+            actor.recv.side_effect = [json.dumps(report).encode() + b'\n', b'']
+            actor.recv_stderr.return_value = b''
+            actor.exit_status_ready.return_value = True
+            actor.recv_exit_status.return_value = 0
+            sent = []
+            actor.sendall.side_effect = lambda body: sent.append(json.loads(body))
+            with patch.object(oauth.shared, 'inspect', return_value=OBSERVATION), \
+                    patch.object(oauth, 'select_executable', return_value=launcher.RESIDENT), \
+                    patch.object(oauth, 'installed_metadata', return_value=1), \
+                    patch.object(oauth, 'executable_digest', return_value=SHA):
+                received = oauth.execute(transport, value, time.monotonic() + 12, lambda _: sftp, None)
+            self.assertEqual(received['_capacities_oauth'], report)
+            self.assertEqual(received['_executable_sha256'], SHA)
+            actor.exec_command.assert_called_once_with(f'{launcher.COMMAND_PREFIX} {launcher.RESIDENT} --capacities-oauth')
+            actor.sendall.assert_called_once()
+            payload, = sent
+            self.assertEqual(set(payload), {'contract_version', 'selector', 'binding', 'budget_ms'})
+            self.assertEqual(payload['selector'], 'begin')
+            self.assertEqual(payload['binding'], BINDING)
+        for fields in ({'authorization_endpoint': 'https://other.invalid/oauth/authorize'},
+                       {'scopes': ['api:read']}, {'authorization_response_iss_parameter_supported': 1},
+                       {'redirect_uri': 'http://127.0.0.1:48762/oauth/capacities/callback'},
+                       {'client_secret': 'unexpected'}):
+            with self.assertRaises(ValueError):
+                oauth.receipt({'contract_version': 1, **BINDING, 'status': 'authorization-ready',
+                               'authorization': dict(AUTHORIZATION, **fields)}, 'begin', BINDING)
+
     def test_child_stdout_uses_lf_even_with_windows_text_translation(self):
         script = Path(oauth.__file__).resolve()
         translated = (

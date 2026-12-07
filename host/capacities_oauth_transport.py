@@ -18,6 +18,7 @@ CAPTURE_FIELDS = 'tablet_id connection_id boot_id config_sha256'
 BINDING_FIELDS = CAPTURE_FIELDS + ' operation_id grant_id'
 BASE_FIELDS = 'contract_version status'
 CAPTURE_SELECTORS = ('capture', 'capture-connection')
+BEGIN_STATUSES = ('authorization-ready', 'unconfigured', 'unresolved', 'not-dispatched')
 MUTATION_SELECTORS = ('exchange', 'disconnect')
 GRANT_SELECTORS = ('grant-status', 'disconnect')
 GRANT_PHASES = ('absent', 'pending-exchange', 'staged', 'active', 'pending-rotation',
@@ -42,7 +43,7 @@ def request(raw):
     if not isinstance(value, dict):
         raise ValueError('request refused')
     selector = value.get('selector')
-    if selector not in (*CAPTURE_SELECTORS, *MUTATION_SELECTORS, 'status', 'grant-status'):
+    if selector not in (*CAPTURE_SELECTORS, *MUTATION_SELECTORS, 'begin', 'status', 'grant-status'):
         raise ValueError('request refused')
     mutation = selector in MUTATION_SELECTORS
     fields = 'selector budget_ms binding'
@@ -102,6 +103,24 @@ def receipt(value, selector, binding, space=None):
                     raise ValueError('report refused')
         else:
             raise ValueError('report refused')
+        return value
+    if selector == 'begin':
+        ready = status == 'authorization-ready'
+        exact(value, BASE_FIELDS + ' ' + BINDING_FIELDS + (' authorization' if ready else ''))
+        if status not in BEGIN_STATUSES or any(value[key] != binding[key] for key in BINDING_FIELDS.split()):
+            raise ValueError('report refused')
+        if ready:
+            authorization = value['authorization']
+            exact(authorization, 'issuer authorization_endpoint client_id redirect_uri resource scopes code_challenge_method authorization_response_iss_parameter_supported')
+            if (authorization['issuer'] not in ('https://api.capacities.io', 'https://api.capacities.io/')
+                    or authorization['authorization_endpoint'] != 'https://api.capacities.io/oauth/authorize'
+                    or not text(authorization['client_id'], 256)
+                    or authorization['redirect_uri'] != 'http://127.0.0.1:48761/oauth/capacities/callback'
+                    or authorization['resource'] != 'https://api.capacities.io'
+                    or authorization['scopes'] != ['api:read', 'api:write', 'offline_access']
+                    or authorization['code_challenge_method'] != 'S256'
+                    or type(authorization['authorization_response_iss_parameter_supported']) is not bool):
+                raise ValueError('report refused')
         return value
     if selector in GRANT_SELECTORS:
         exact(value, BASE_FIELDS + ' ' + BINDING_FIELDS + ' space_id phase grant_sha256 observed_operation_id')
@@ -312,7 +331,7 @@ def execute(transport, value, deadline, open_sftp, exchange):
                     'grant_id': binding['grant_id'], 'space_id': value['space_id']}:
                 raise shared.Refusal('cable-lost')
             check_installation()
-        elif selector in CAPTURE_SELECTORS:
+        elif selector in (*CAPTURE_SELECTORS, 'begin'):
             fingerprint = executable_digest(transport, executable, deadline)
             check_installation()
         if selector in GRANT_SELECTORS:
@@ -327,7 +346,7 @@ def execute(transport, value, deadline, open_sftp, exchange):
             raise shared.Refusal('cable-lost')
         remaining(deadline)
         before['_capacities_oauth'] = result
-        before['_executable_sha256'] = fingerprint if result['status'] == 'captured' else None
+        before['_executable_sha256'] = fingerprint if result['status'] == 'captured' or selector == 'begin' else None
         return before
     finally:
         sftp.close()

@@ -6,6 +6,7 @@ import os from 'node:os';
 import assert from 'node:assert/strict';
 import { startHelper } from '../host/browser-helper.mjs';
 import {connectedDriveFixture} from './fixtures/tablet-drive-connected.mjs';
+import {authorization as capacitiesAuthorization} from './fixtures/capacities-begin.mjs';
 import {createIsolatedBackupComposition} from '../host/isolated-backup-composition.mjs';
 const root = await mkdtemp(path.join(os.tmpdir(), 'manager-drive-ui-'));
 await mkdir('test-results', { recursive: true });
@@ -56,6 +57,42 @@ async function verifyConnectedDrive(page, peer, desktop = false) {
   await expect(page.getByTestId('drive-status')).toContainText('Reconnect your tablet');
   await expect(page.getByText('Synthetic tablet account', {exact: true})).toHaveCount(0);
   console.log(`${desktop ? 'Electron' : 'Browser'}: tablet recovery required without consent, verified reconnect keeps the collection, and desktop bindings stay unchanged`);
+}
+
+async function verifyCapacitiesElectron(app, page) {
+  await app.evaluate(({app, shell}, fixturePath) => {
+    const require = process.mainModule.require.bind(process.mainModule);
+    const path = require('node:path');
+    const host = path.join(app.isPackaged ? process.resourcesPath : app.getAppPath(), 'host');
+    const {WiredObserver} = require(path.join(host, 'observer.mjs'));
+    const peer = require(fixturePath).capacitiesBeginFixture();
+    globalThis.electronCapacitiesFixture = peer;
+    const recordLaunch = async url => { globalThis.electronCapacitiesLaunch = url; };
+    shell.openExternal = recordLaunch;
+    if (shell.openExternal !== recordLaunch) throw Error('Synthetic shell capture unavailable');
+    WiredObserver.prototype.observe = async function () {
+      const result = await peer.observer.observe();
+      this.lastObservation = result.observation;
+      return result;
+    };
+    WiredObserver.prototype.runCapacities = (...args) => peer.observer.runCapacities(...args);
+  }, path.resolve('tests/fixtures/capacities-begin.mjs'));
+  await readTabletFor(page, 'product');
+  await page.getByTestId('capacities-connect').click();
+  const status = page.getByTestId('capacities-auth-status');
+  await expect(status).toContainText('Finish sign-in');
+  const launched = new URL(await app.evaluate(() => globalThis.electronCapacitiesLaunch));
+  assert.equal(launched.origin + launched.pathname, capacitiesAuthorization.authorization_endpoint);
+  assert.equal(launched.searchParams.get('client_id'), capacitiesAuthorization.client_id);
+  assert.equal(launched.searchParams.get('redirect_uri'), capacitiesAuthorization.redirect_uri);
+  const callback = new URL(capacitiesAuthorization.redirect_uri);
+  callback.search = new URLSearchParams({code: 'synthetic-electron-code',
+    state: launched.searchParams.get('state'), iss: capacitiesAuthorization.issuer});
+  assert.equal((await fetch(callback)).status, 200);
+  await expect(status).toHaveText('Capacities access is set up on the tablet.');
+  assert.deepEqual(await app.evaluate(() => globalThis.electronCapacitiesFixture.calls.map(call => call.selector)),
+    ['capture', 'begin', 'capture', 'exchange']);
+  console.log('Electron used the tablet Begin receipt and registered callback for a single tablet exchange');
 }
 
 const connectedPeer = connectedDriveFixture({isolated: true, fullLegacyBindings: true});
@@ -109,4 +146,5 @@ try {
     removeGrant: retained => app.evaluate((_electron, retained) => globalThis.connectedTabletDriveFixture.removeGrant(retained), retained),
     verifyReconnected: () => app.evaluate(() => globalThis.connectedTabletDriveFixture.verifyReconnected()),
   }, true);
+  await verifyCapacitiesElectron(app, page);
 } finally { await app.close(); await rm(root, {recursive: true, force: true}); }

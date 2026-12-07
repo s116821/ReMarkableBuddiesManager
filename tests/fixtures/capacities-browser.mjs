@@ -2,29 +2,15 @@
 import {chromium, expect} from '@playwright/test';
 import assert from 'node:assert/strict';
 import {startHelper} from '../../host/browser-helper.mjs';
-import {productFixture} from './product-settings.mjs';
+import {authorization, capacitiesBeginFixture} from './capacities-begin.mjs';
 import {readTabletFor, showPanel} from './navigation.mjs';
 
 // Actual built renderer/helper/popup boundary. Chromium refuses provider DNS
-// locally with proxies disabled; tablet and consent-broker state are fixtures.
+// locally with proxies disabled. Only the tablet CLI responses are fixtures.
 export async function verifyCapacitiesBrowser(root) {
-  const product = productFixture();
   const {promise: browserProtected, resolve: releaseConsent} = Promise.withResolvers();
-  let value = {contract_version: 1, status: 'disconnected'};
-  const helper = await startHelper({root, observer: product.observer,
-    capacitiesFactory: ({openAuthorization}) => ({
-      status: () => value,
-      begin: async () => {
-        value = {contract_version: 1, status: 'starting'};
-        await browserProtected;
-        await openAuthorization('https://api.capacities.io/oauth/authorize?state=CI_PRIVATE_STATE&code_challenge=CI_PRIVATE_CHALLENGE');
-        return (value = {contract_version: 1, status: 'awaiting-consent'});
-      },
-      cancel: () => (value = {contract_version: 1, status: 'canceled'}),
-      reconcile: () => value,
-      dispose() {},
-    }),
-  });
+  const fixture = capacitiesBeginFixture({beforeBegin: () => browserProtected});
+  const helper = await startHelper({root, observer: fixture.observer});
   let browser;
   try {
     browser = await chromium.launch({args: [
@@ -33,7 +19,6 @@ export async function verifyCapacitiesBrowser(root) {
     ]});
     const context = await browser.newContext();
     const unexpected = [], errors = [], navigation = [], responses = [];
-    const consentUrl = 'https://api.capacities.io/oauth/authorize?state=CI_PRIVATE_STATE&code_challenge=CI_PRIVATE_CHALLENGE';
     // Read actual received headers; Chromium adds Fetch Metadata after the
     // Playwright request interception point.
     helper.server.on('request', request => {
@@ -70,12 +55,15 @@ export async function verifyCapacitiesBrowser(root) {
     const redirectReady = popup.waitForResponse(response =>
       response.url().startsWith(helper.origin + '/manager-capacities-open?'), {timeout: 5000});
     const blockedReady = popup.waitForEvent('requestfailed', {
-      predicate: request => request.url() === consentUrl, timeout: 5000,
+      predicate: request => request.url().startsWith(authorization.authorization_endpoint + '?'), timeout: 5000,
     });
     releaseConsent();
     const [redirect, blocked] = await Promise.all([redirectReady, blockedReady]);
     assert.equal(redirect.status(), 303);
-    assert.equal(redirect.headers().location, consentUrl);
+    const consent = new URL(redirect.headers().location);
+    assert.equal(consent.origin + consent.pathname, authorization.authorization_endpoint);
+    assert.equal(consent.searchParams.get('client_id'), authorization.client_id);
+    assert.equal(consent.searchParams.get('redirect_uri'), authorization.redirect_uri);
     assert.equal(blocked.failure()?.errorText, 'net::ERR_NAME_NOT_RESOLVED');
     await expect(page.getByTestId('capacities-auth-status')).toContainText('Finish sign-in');
     assert.equal(navigation.length, 1);
@@ -84,12 +72,16 @@ export async function verifyCapacitiesBrowser(root) {
     assert.equal(navigation[0]['sec-fetch-dest'], 'document');
     for (const response of responses) {
       const body = await response.text();
-      assert.equal(body.includes('CI_PRIVATE_'), false);
+      assert.equal(body.includes(consent.searchParams.get('code_challenge')), false);
+      assert.equal(body.includes(authorization.client_id), false);
       assert.equal(body.includes('api.capacities.io'), false);
     }
-    assert.equal((await page.textContent('body')).includes('CI_PRIVATE_'), false);
-    await page.getByTestId('capacities-cancel').click();
-    await expect(page.getByTestId('capacities-auth-status')).toContainText('canceled');
+    const callback = new URL(authorization.redirect_uri);
+    callback.search = new URLSearchParams({code: 'synthetic-browser-code',
+      state: consent.searchParams.get('state'), iss: authorization.issuer});
+    assert.equal((await fetch(callback)).status, 200);
+    await expect(page.getByTestId('capacities-auth-status')).toHaveText('Capacities access is set up on the tablet.');
+    assert.deepEqual(fixture.calls.map(call => call.selector), ['capture', 'begin', 'capture', 'exchange']);
     await popup.close();
     for (const width of [390, 1280]) {
       await page.setViewportSize({width, height: 950});
@@ -97,8 +89,9 @@ export async function verifyCapacitiesBrowser(root) {
     }
     assert.deepEqual(unexpected, []);
     assert.deepEqual(errors, []);
-    console.log('Verified actual Capacities popup, received Fetch Metadata, helper 303 and cancel; provider navigation blocked before dispatch');
+    console.log('Verified actual Capacities popup, registered callback and single tablet exchange with no provider contact');
   } finally {
+    releaseConsent();
     try { await browser?.close(); } finally { await helper.close(); }
   }
 }

@@ -180,7 +180,8 @@ export class CapacitiesConsent {
     this.#tablet = tablet;
     this.#openAuthorization = openAuthorization;
     this.#policy = parameters(fixture);
-    const ready = text(this.#policy.clientId, 256) && typeof openAuthorization === 'function' &&
+    const canBegin = fixture ? text(this.#policy.clientId, 256) : typeof tablet?.begin === 'function';
+    const ready = canBegin && typeof openAuthorization === 'function' &&
       ['capture', 'current', 'handoff', 'status'].every(key => typeof tablet?.[key] === 'function');
     this.#state = state(ready ? 'disconnected' : 'unconfigured');
   }
@@ -244,7 +245,30 @@ export class CapacitiesConsent {
       require(this.#live(flow));
       flow.binding = originalBinding(observed, identities);
       const { signal } = phase(flow.abort.signal, flow.deadline, requestMs);
-      flow.metadata = await bounded(() => fixtureMetadata(issuer, signal), signal);
+      let scopes = SCOPES;
+      let resource = ISSUER;
+      if (clientId) {
+        flow.metadata = await bounded(() => fixtureMetadata(issuer, signal), signal);
+      } else {
+        const prepared = await bounded(() => this.#tablet.begin(flow.binding, {
+          signal, deadline: Math.min(flow.deadline, performance.now() + readMs)
+        }), signal);
+        require(this.#live(flow));
+        if (prepared.status === 'unconfigured') {
+          this.#finish(flow, 'unconfigured');
+          return this.#state;
+        }
+        if (prepared.status === 'unresolved') {
+          this.#finish(flow, 'selection-changed');
+          return this.#state;
+        }
+        require(prepared.status === 'authorization-ready');
+        const authorization = prepared.authorization;
+        flow.metadata = authorization;
+        flow.clientId = authorization.client_id;
+        scopes = authorization.scopes;
+        resource = authorization.resource;
+      }
       const challenge = await oauth.calculatePKCECodeChallenge(flow.verifier);
       require(this.#live(flow));
       flow.server = createServer({ maxHeaderSize: 8192 }, (req, res) => this.#callback(flow, req, res));
@@ -261,11 +285,11 @@ export class CapacitiesConsent {
       require(this.#live(flow));
       flow.server.on('error', () => this.#finish(flow, flow.dispatched ? 'reconcile-required' : 'authorization-failed'));
       flow.redirect = `http://${CALLBACK_HOST}:${flow.server.address().port}${CALLBACK_PATH}`;
-      if (port) require(flow.redirect === CAPACITIES_REDIRECT);
+      if (port) require(flow.redirect === flow.metadata.redirect_uri && flow.redirect === CAPACITIES_REDIRECT);
       const url = new URL(flow.metadata.authorization_endpoint);
       url.search = new URLSearchParams({
-        client_id: clientId, response_type: 'code', redirect_uri: flow.redirect, resource: ISSUER,
-        scope: SCOPES.join(' '), state: flow.state, code_challenge: challenge, code_challenge_method: 'S256'
+        client_id: flow.clientId, response_type: 'code', redirect_uri: flow.redirect, resource,
+        scope: scopes.join(' '), state: flow.state, code_challenge: challenge, code_challenge_method: 'S256'
       }).toString();
       this.#state = state('awaiting-consent');
       // In browser mode the caller can issue a protected same-origin redirect.
