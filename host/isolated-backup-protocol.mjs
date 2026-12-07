@@ -105,7 +105,7 @@ const statuses = new Set([
 ]);
 const downloadStatuses = new Set([
   'downloading', 'verified', 'unavailable', 'invalid', 'incomplete', 'invalidated',
-  'insufficient-space', 'verification-failed', 'busy',
+  'insufficient-space', 'verification-failed', 'busy', 'unsupported', 'unqualified', 'authorization-required', 'tablet-busy',
 ]);
 const count = (value, minimum, maximum) => Number.isSafeInteger(value) && value >= minimum && value <= maximum;
 

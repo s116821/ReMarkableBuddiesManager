@@ -15,7 +15,7 @@ async function hostFixture(t, size) {
   const io = new MaintenanceIO();
   const port = new TabletBackupReadPort({observer: fixture.observer, io});
   const host = new IsolatedBackupHost({openTabletRead: signal => port.open(signal),
-    downloadSelection: () => assert.fail('Catalogue-only selection cannot download')});
+    downloadSelection: () => ({status: 'unavailable', inspection: null, cleanupPending: false})});
   t.after(() => host.dispose());
   await port.observe(() => fixture.observer.observe());
   async function settle(query) {
@@ -23,7 +23,7 @@ async function hostFixture(t, size) {
     for (let i = 0; i < 25; i++) {
       await nextTurn();
       const result = await host.request(status(started.operation));
-      if (!['scanning', 'selecting'].includes(result.status)) return result;
+      if (!['scanning', 'selecting', 'downloading'].includes(result.status)) return result;
     }
     assert.fail('Backup request did not settle');
   }
@@ -48,8 +48,11 @@ test('wired catalogue consumes all pages and selects only the original marker', 
   assert.deepEqual(selected.selection, {backup: result.backups[0].backup, device: result.backups[0].device, reference: choice, sha256: markerHash});
   assert.notEqual(h.requests[2].operation, h.requests[0].operation);
   assert.ok(!JSON.stringify({result, selected}).includes(token.sha256));
-  assert.equal(h.host.captureDownload(selected.operation, choice), null);
-  assert.equal((await h.host.request({version: 1, action: 'download', operation: selected.operation, reference: choice})).status, 'invalidated');
+  const capture = h.host.captureDownload(selected.operation, choice);
+  assert.equal(capture.selection.marker.sha256, markerHash);
+  assert.equal(capture.binding, undefined);
+  assert.equal(typeof capture.selection.transfer, 'function');
+  assert.equal((await h.settle({version: 1, action: 'download', operation: selected.operation, reference: choice})).status, 'unavailable');
   h.port.disconnect();
   assert.equal((await h.host.request(status(selected.operation))).status, 'invalidated');
   assert.equal((await h.settle(scan)).status, 'invalidated');

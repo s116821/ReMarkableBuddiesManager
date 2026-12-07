@@ -1,12 +1,12 @@
 import {disconnectFor, showPanel, readTabletFor} from './fixtures/navigation.mjs';
 import assert from 'node:assert/strict';
-import {lstat, mkdtemp, realpath, rm} from 'node:fs/promises';
+import {lstat, mkdtemp, readdir, realpath, rm} from 'node:fs/promises';
 import {request as httpRequest} from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import {chromium, _electron as electron, expect} from '@playwright/test';
 import {identity} from './fixtures/isolated-backup-preferences.mjs';
-import {markerHash} from './fixtures/tablet-backup-read.mjs';
+import receipt from './fixtures/isolated-backup-actual/receipt.json' with {type: 'json'};
 import {tablet as firstConfigurationTablet} from './fixtures/first-configuration.mjs';
 
 // Source-derived synthetic provider frames. The real host, transport and UI
@@ -14,16 +14,26 @@ import {tablet as firstConfigurationTablet} from './fixtures/first-configuration
 const packaged = process.argv.includes('--packaged');
 
 async function verifyTabletCatalogue(page, app) {
-  await app.evaluate(({app}, fixturePath) => {
+  const hasOracle = await app.evaluate(({app}, fixtures) => {
     const require = process.mainModule.require.bind(process.mainModule);
     const path = require('node:path');
     const host = path.join(app.isPackaged ? process.resourcesPath : app.getAppPath(), 'host');
     const {WiredObserver} = require(path.join(host, 'observer.mjs'));
-    const fixture = require(fixturePath).backupReadFixture();
+    const fixture = require(fixtures.backup).backupReadFixture(2, 'complete');
+    const preferences = require(fixtures.preferences).hostFixture();
     globalThis.tabletBackupFixture = fixture;
+    globalThis.tabletBackupPreferences = preferences;
     WiredObserver.prototype.observe = fixture.observer.observe;
-    WiredObserver.prototype.run = fixture.observer.run;
-  }, path.resolve('tests/fixtures/tablet-backup-read.mjs'));
+    WiredObserver.prototype.run = async function (action, request) {
+      if (action !== 'portable-configuration') return fixture.observer.run(action, request);
+      const output = await preferences.f.observer.run(action, request);
+      return {...output, observation: this.lastObservation};
+    };
+    WiredObserver.prototype.streamIsolatedBackup = fixture.observer.streamIsolatedBackup;
+    const filename = process.platform === 'win32' ? 'reader-buddy.exe' : 'reader-buddy';
+    return app.isPackaged && require('node:fs').existsSync(path.join(host, 'buddy-oracle', filename));
+  }, {backup: path.resolve('tests/fixtures/tablet-backup-read.mjs'),
+    preferences: path.resolve('tests/fixtures/portable-configuration.mjs')});
 
   await readTabletFor(page, 'cloud');
   const button = name => page.getByRole('button', {name, exact: true});
@@ -45,16 +55,46 @@ async function verifyTabletCatalogue(page, app) {
   await expect(revisions.getByText('Newest in this scan')).toBeVisible();
   await expect(button('Select revision')).toHaveCount(2);
   await button('Select revision').last().click();
-  await expect(page.getByTestId('cloud-backup-selection')).toContainText(markerHash);
-  await expect(button('Download and verify')).toHaveCount(0);
-  await expect(button('Preview backup data restore')).toHaveCount(0);
+  const markerHash = receipt.cases.complete.files['isolated-backup.json'].sha256;
+  const selected = page.getByTestId('cloud-backup-selection');
+  await expect(selected).toContainText(markerHash);
   const requests = await app.evaluate(() => globalThis.tabletBackupFixture.requests.map(row => row.action));
   assert.deepEqual(requests, ['list', 'list', 'list', 'list', 'select']);
 
-  await button('Open Export & restore').click();
-  await expect(page.getByTestId('nav-backup-archives')).toHaveAttribute('aria-current', 'page');
+  const stageRoot = path.join(await app.evaluate(({app}) => app.getPath('userData')), 'backup-staging');
+  const members = () => readdir(stageRoot).catch(error => { if (error.code === 'ENOENT') return []; throw error; });
+  const download = button('Download and verify');
+  await expect(download).toBeEnabled();
+  if (hasOracle) {
+    await app.evaluate(() => globalThis.tabletBackupFixture.setScenario('transfer-trailing'));
+    await download.click();
+    await expect(status).toHaveText('The downloaded backup did not match the selected revision.');
+    await expect(page.getByTestId('cloud-backup-verification')).toHaveCount(0);
+    await expect.poll(members).toEqual([]);
+    await app.evaluate(() => globalThis.tabletBackupFixture.setScenario('available'));
+    await scan.click();
+    await expect(status).toHaveText('Choose a backup revision.');
+    await button('Select revision').last().click();
+    await expect(selected).toContainText(markerHash);
+    await download.click();
+    await expect(status).toHaveText('Backup verified. All expected Buddy media is present.');
+    await expect(page.getByTestId('cloud-backup-verification')).toHaveText('1 archive manifests and 2 stored objects verified.');
+    await expect.poll(members).toHaveLength(1);
+    await expect(button('Preview backup data restore')).toHaveCount(0);
+    await button('Review backup preferences').click();
+    await expect(page.getByTestId('nav-settings-preferences')).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByText('Source is the selected cloud backup.')).toBeVisible();
+    await expect.poll(() => app.evaluate(() => globalThis.tabletBackupPreferences.snapshot().selectors)).toEqual(['inspect', 'prepare']);
+    await expect.poll(members).toEqual([]);
+    await expect.poll(() => app.evaluate(() => globalThis.tabletBackupFixture.downloads.length)).toBe(2);
+    console.log('Verified one exact cloud package with the installed oracle and retired staging after explicit preferences preview');
+  } else {
+    await download.click();
+    await expect(status).toHaveText('Backup download is unavailable on this Manager host.');
+    assert.equal(await app.evaluate(() => globalThis.tabletBackupFixture.downloads.length), 0);
+  }
   await showPanel(page, 'cloud');
-  await expect(page.getByTestId('cloud-backup-selection')).toHaveCount(0);
+  await expect(selected).toHaveCount(hasOracle ? 0 : 1);
   await disconnectFor(page, 'cloud');
   await expect(scan).toHaveCount(0);
   await expect(revisions).toHaveCount(0);
@@ -151,7 +191,7 @@ async function packagedPreviewRefusal(page, app) {
       return response.json();
     }, {version: 1, action, ...ids, ...identity});
     assert.deepEqual(result, {version: 1, ...ids,
-      status: 'unavailable', retryable: false, preview: null, cleanupPending: false});
+      status: action === 'preview-preferences' ? 'invalidated' : 'unavailable', retryable: false, preview: null, cleanupPending: false});
   }
   assert.equal(await app.evaluate(() => globalThis.fixturePreviewCalls), 0);
 }
@@ -254,7 +294,8 @@ const profile = await mkdtemp(path.join(profileParent, 'manager-isolated-backup-
 const originalProfile = await lstat(profile, {bigint: true});
 const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('MANAGER_')));
 Object.assign(env, {MANAGER_TEST: '1', MANAGER_TEST_DEFER_LOAD: '1', MANAGER_TEST_PROFILE: profile,
-  MANAGER_DRIVE_AUTH_ROOT: path.join(profile, 'unused')});
+  MANAGER_DRIVE_AUTH_ROOT: path.join(profile, 'unused'),
+  MANAGER_DRIVE_PYTHON: process.env.MANAGER_DRIVE_PYTHON ?? process.env.MANAGER_WIRED_PYTHON ?? '/usr/bin/python3'});
 const executablePath = packaged ? path.resolve('out/packages', 'ReMarkableBuddiesManager-' + process.platform + '-x64',
   process.platform === 'win32' ? 'ReMarkableBuddiesManager.exe' : 'ReMarkableBuddiesManager') : undefined;
 try {
@@ -295,4 +336,4 @@ try {
     currentProfile.ino === originalProfile.ino, 'Temporary Electron profile changed before teardown');
   await rm(canonicalProfile, {recursive: true});
 }
-console.log('Electron listed and selected a wired tablet backup, withheld download, and cleared on disconnect');
+console.log('Electron exercised the wired backup view and cleared on disconnect');

@@ -17,9 +17,14 @@ verified Drive location and check the marker for the revision you select.
 The tablet performs these reads. If it needs valid authorization or
 maintenance access, Manager shows that status.
 
-Cloud archive download is unavailable in this preview. Use **Export &
-restore** for a compatible archive you already have. Earlier desktop grants
-are left untouched.
+After selecting a revision, choose **Download and verify**. A packaged
+Manager with its Buddy verifier checks the complete archive in private
+temporary storage. It reports whether the backup omitted any media.
+You can review included preferences before applying them.
+
+Data restore requires an initialized, compatible destination in Local-only
+mode or with no saved mode. **Export & restore** is available for compatible
+archives you already have. Earlier desktop grants are left untouched.
 
 ## Connect a supported tablet
 

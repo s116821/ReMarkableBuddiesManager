@@ -28,7 +28,8 @@ export interface IsolatedBackupBrowseResult {
   selection: IsolatedBackupSelection | null;
 }
 export type IsolatedBackupDownloadStatus = 'downloading' | 'verified' | 'unavailable' | 'invalid' | 'incomplete' |
-  'invalidated' | 'insufficient-space' | 'verification-failed' | 'busy';
+  'invalidated' | 'insufficient-space' | 'verification-failed' | 'busy' |
+  'unsupported' | 'unqualified' | 'authorization-required' | 'tablet-busy';
 export interface IsolatedBackupInspection {
   format?: 6;
   markerSha256: string;

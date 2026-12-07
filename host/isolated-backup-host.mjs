@@ -97,7 +97,6 @@ export class IsolatedBackupHost {
         selected.operation !== operation || selected.selection.reference !== reference) {
       return downloadReply(operation, 'invalidated');
     }
-    if (this.#openTabletRead) return downloadReply(operation, 'invalidated');
     const previous = this.#download;
     if (previous?.operation === operation) return downloadReply(operation, 'invalidated');
     if (this.#active || (previous && !previous.retired)) return downloadReply(operation, 'busy');
@@ -265,7 +264,8 @@ export class IsolatedBackupHost {
     const session = this.#session, selected = this.#selection;
     return Object.freeze({operation, reference, selection, binding: session.binding, current: () => {
       return !this.#disposed && this.#session === session && this.#selection === selected &&
-        selected.status === 'selected' && !selection.signal.aborted && !session.authority.aborted;
+        selected.status === 'selected' && !selection.signal.aborted && !session.authority?.aborted &&
+        session.current() && session.reader.isSelectionCurrent(reference);
     }});
   }
 

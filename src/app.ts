@@ -163,7 +163,7 @@ export class App implements OnDestroy {
       this.clearSharedPrivateView();
       if (!this.sharedPreferences().busy) this.sharedPreferenceController.hide();
     }
-    if (this.isView('backup', 'cloud')) this.clearCloudBackups();
+    if (this.isView('backup', 'cloud') || this.cloudPreferencesPreview) this.clearCloudBackups();
     if (this.isView('backup', 'setup') && !this.isolatedRoot().busy) this.clearIsolatedRoot();
     if ((this.isView('backup', 'setup') || this.isView('backup', 'mode')) &&
         !this.localModeChoice().busy && this.localModeChoice().view?.state === 'ready') this.localModeController.clear();
@@ -198,6 +198,7 @@ export class App implements OnDestroy {
   private readonly cloudBackupController = new IsolatedBackupController(
     request => this.host.isolatedBackup!(request), state => this.cloudBackup.set(state));
   readonly cloudBackup = signal(this.cloudBackupController.state);
+  private cloudPreferencesPreview = false;
   private readonly tabletDriveController = new TabletDriveSetupController(
     request => this.host.tabletDriveSetup ? this.host.tabletDriveSetup(request) : Promise.reject(Error('Tablet Drive setup unavailable')),
     state => this.tabletDrive.set(state), target => {
@@ -947,7 +948,25 @@ export class App implements OnDestroy {
   selectCloudBackup(reference: string) {
     if (this.canBrowseCloudBackups()) void this.cloudBackupController.select(reference);
   }
-  clearCloudBackups() { this.cloudBackupController.cancel(); }
+  downloadCloudBackup() {
+    if (this.canBrowseCloudBackups()) void this.cloudBackupController.download();
+  }
+  async reviewCloudBackupPreferences() {
+    const target = this.connection().observation;
+    if (!target || !this.canBrowseCloudBackups() || !this.cloudBackup().previewAvailable || !this.portableAvailable()) return;
+    this.clearPortablePeers();
+    this.cloudPreferencesPreview = true;
+    this.showLocation(resolveLocation('settings', 'preferences'));
+    const current = () => this.connection().observation === target && this.cloudPreferencesPreview &&
+      this.isView('settings', 'preferences') && this.profile().savedConfigurationProbe;
+    const pause = async () => { await this.connectionController.pauseObservation(); return current(); };
+    await this.cloudBackupController.previewPreferences(target, pause, current,
+      deadline => this.portableController.beginBackupPreview(target, deadline, () => this.clearCloudBackups()));
+  }
+  clearCloudBackups() {
+    this.cloudPreferencesPreview = false;
+    this.cloudBackupController.cancel();
+  }
 
   canSetupTabletDrive() {
     return !!this.host.tabletDriveSetup && !!this.connection().observation && this.profile().savedModeProbe &&

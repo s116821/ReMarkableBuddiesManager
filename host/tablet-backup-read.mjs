@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {MaintenanceIO} from './maintenance-io.mjs';
 import {localModeDigest as digest, parseLocalModeReport} from './local-mode-choice-protocol.mjs';
 import {validateResult} from './observation-protocol.mjs';
+import {BackupTransferFailure, receiveSelectedBackup} from './isolated-backup-transfer.mjs';
 import {markerComponents} from './isolated-backup-reader.mjs';
 import {strictJsonLine} from './strict-json.mjs';
 
@@ -171,7 +172,7 @@ class TabletBackupReader {
   }
 
   async select(reference) {
-    this.#selected = null;
+    this.#dropSelection();
     try {
       const original = this.#revisions.get(reference);
       if (!original) fail('invalidated');
@@ -184,8 +185,10 @@ class TabletBackupReader {
           for (const [expected, reported] of [[components.data, result.data_backup], [components.preferences, result.portable_configuration]]) {
             if (keys(reported) !== 'bytes,sha256' || reported.bytes !== expected.bytes || reported.sha256 !== expected.sha256) fail();
           }
+          this.#selected = {reference, deadline: performance.now() + SELECTION_MS, markerBytes: Buffer.from(marker),
+            components, marker: {bytes: marker.length, sha256: original.marker_sha256},
+            device: result.device, backup: result.backup, epoch: result.epoch};
         } finally { marker.fill(0); }
-        this.#selected = {reference, deadline: performance.now() + SELECTION_MS};
         return selectionResult('selected', {backup: result.backup, device: result.device, reference, sha256: original.marker_sha256});
       });
     } catch (error) {
@@ -194,11 +197,40 @@ class TabletBackupReader {
   }
 
   isSelectionCurrent(reference) {
-    return this.current() && this.#selected?.reference === reference && performance.now() < this.#selected.deadline;
+    if (this.#selected && performance.now() >= this.#selected.deadline) this.#dropSelection();
+    return this.current() && this.#selected?.reference === reference;
+  }
+
+  selectionSignal(reference) {
+    return this.isSelectionCurrent(reference) ? this.signal : null;
+  }
+
+  readSelection(reference) {
+    if (!this.isSelectionCurrent(reference)) return null;
+    const selection = this.#selected, token = this.#snapshot.token;
+    const current = () => this.isSelectionCurrent(reference) && this.#selected === selection;
+    return {...selection, signal: this.signal,
+      transfer: async ({signal, timeoutMs}, consume) => {
+        if (!current()) throw new BackupTransferFailure('invalidated');
+        const ownership = this.io.acquire('tablet-backup-read', reference, 'download', {joined: true});
+        if (!ownership) throw new BackupTransferFailure('tablet-busy');
+        const deadline = Math.min(selection.deadline, performance.now() + timeoutMs);
+        const bounds = {signal: AbortSignal.any([signal, this.signal]), current,
+          remainingMs: () => deadline - performance.now()};
+        const {connection_id, boot_id} = this.target;
+        try { return await receiveSelectedBackup(this.observer, {connection_id, boot_id}, selection, token, bounds, consume); }
+        finally { this.io.release(ownership); }
+      }};
+  }
+
+  #dropSelection() {
+    this.#selected?.markerBytes.fill(0);
+    this.#selected = null;
   }
 
   async dispose() {
-    this.#snapshot = this.#selected = null;
+    this.#dropSelection();
+    this.#snapshot = null;
     this.#revisions.clear();
   }
 }

@@ -29,7 +29,7 @@ async function runBrowserHelper(hostRoot) {
     const { startHelper } = await import(pathToFileURL(path.join(hostRoot, 'browser-helper.mjs')).href);
     const root = path.join(app.getAppPath(), 'dist', 'manager', 'browser');
     if (!(await stat(path.join(root, 'index.html'))).isFile()) throw Error('Missing browser UI');
-    helper = await startHelper({ root });
+    helper = await startHelper({root, installedBackup: {hostRoot, stagingParent: path.join(app.getPath('userData'), 'backup-staging')}});
   })();
   const quit = () => { void startup.then(() => stop(), () => stop(1)); };
   app.on('before-quit', event => {
@@ -149,7 +149,8 @@ app.whenReady().then(async () => {
   isolatedRoot=new IsolatedRootHost({observer:rawObserver,io,beforeIO:()=>invalidatePeers(isolatedRoot),
     hasUnconfirmedBackup:connectionId=>localMode.hasUnconfirmedBackup(connectionId)});
   const tabletBackup = new TabletBackupReadPort({observer: rawObserver, io});
-  const backupComposition = createIsolatedBackupComposition({hostRoot, openTabletRead: signal => tabletBackup.open(signal)});
+  const backupComposition = createIsolatedBackupComposition({hostRoot, openTabletRead: signal => tabletBackup.open(signal),
+    stagingParent: app.isPackaged ? path.join(app.getPath('userData'), 'backup-staging') : null});
   const {store, isolatedBackup} = backupComposition;
   tabletDrive = new TabletDriveSetupHost({observer: rawObserver, store, connectedConsent: true, io, beforeIO: () => invalidatePeers(tabletDrive)});
   const {IsolatedBackupPreferences, isManagerMainFrame, watchBackupDocument,

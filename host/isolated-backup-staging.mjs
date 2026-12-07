@@ -24,8 +24,8 @@ class StagingProcess {
   #exited;
   #stopping;
 
-  constructor(python, parent, exclusions) {
-    this.#child = spawn(python, ['-I', '-B', helper, parent, JSON.stringify(exclusions)], {
+  constructor(python, parent, exclusions, createParent) {
+    this.#child = spawn(python, ['-I', '-B', helper, parent, JSON.stringify(exclusions), ...(createParent ? ['create-parent'] : [])], {
       windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
       env: {PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, PYTHONIOENCODING: 'utf-8'},
     });
@@ -126,9 +126,11 @@ export class IsolatedBackupStaging {
   #python;
   #parent;
   #exclusions;
+  #createParent;
   #active = null;
 
-  constructor({python = null, parent = null, excludedRoots = []} = {}) {
+  constructor({python = null, parent = null, excludedRoots = [], createParent = false} = {}) {
+    this.#createParent = createParent;
     if (trustedPath(python) && trustedPath(parent) && Array.isArray(excludedRoots) &&
         excludedRoots.length > 0 && excludedRoots.length <= 16 && excludedRoots.every(trustedPath)) {
       this.#python = python;
@@ -140,7 +142,7 @@ export class IsolatedBackupStaging {
   #start(bounds) {
     bounds.signal.throwIfAborted();
     if (!this.#python) throw unavailable();
-    return new StagingProcess(this.#python, this.#parent, this.#exclusions);
+    return new StagingProcess(this.#python, this.#parent, this.#exclusions, this.#createParent);
   }
 
   async #probe(action, bounds) {
