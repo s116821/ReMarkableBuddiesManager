@@ -296,6 +296,7 @@ export class TabletDriveSetupHost {
       try {
         const mode = parseLocalModeReport(await this.#raw('inspect', null, setup.sample, deadline), 'inspect');
         if (this.#stale(token, epoch)) return this.#value('invalidated');
+        if (mode.status === 'busy' || mode.status === 'unsupported') return this.#value(mode.status);
         if (mode.status !== 'ok' || mode.incomplete || !['local-only', 'isolated-backup'].includes(mode.current.kind)) refuse();
         if (connected) {
           setup.expectedMode = mode.token;

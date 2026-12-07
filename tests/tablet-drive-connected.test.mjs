@@ -93,6 +93,32 @@ test('isolated backup without a retained tablet binding requires recovery', asyn
   assert.equal(peer.store.value, null);
 });
 
+test('initial wired mode refusals pass through without starting tablet consent', async t => {
+  for (const disposition of ['busy', 'unsupported']) {
+    const peer = connectedDriveFixture();
+    const run = peer.observer.run.bind(peer.observer);
+    const selectors = [];
+    peer.observer.run = async (action, envelope) => {
+      selectors.push(envelope.selector);
+      if (envelope.selector !== 'inspect') return run(action, envelope);
+      const report = {report_version: 1, operation: 'inspect', status: disposition,
+        incomplete: true, activation_performed: false, data: null};
+      return {contract_version: 1, status: 'observed', observation: structuredClone(peer.observer.lastObservation),
+        local_mode_raw: {status: 'reported', stdout_base64: Buffer.from(JSON.stringify(report) + '\n').toString('base64')}};
+    };
+    const host = new TabletDriveSetupHost({observer: peer.observer, connectedConsent: true, store: peer.store, io: peer.io});
+    t.after(() => host.dispose());
+    const {tablet_drive} = await host.request({action: 'begin', intent: 'connect', ...identity});
+    assert.equal(tablet_drive.state, disposition);
+    assert.equal(tablet_drive.authorizationUrl, null);
+    assert.deepEqual(selectors, ['inspect']);
+    assert.deepEqual(peer.actions, []);
+    const next = peer.io.acquire('fixture', 'next', 'read');
+    assert.ok(next);
+    peer.io.release(next);
+  }
+});
+
 test('connected preflight and consent creation share the wired deadline', async t => {
   const peer = connectedDriveFixture();
   const run = peer.observer.run.bind(peer.observer);
