@@ -73,7 +73,8 @@ import {parseManagementRequest,parseManagementResult} from './conversation-manag
 // The host starts this helper explicitly; it serves the built UI on one loopback origin.
 export async function startHelper({ root, observer = new WiredObserver(), driveAuth, downloads = new ManagerDownloads(),
   isolatedRootStore, backupComposition, backupRestoreDestination }) {
-  driveAuth = backupComposition?.driveAuth ?? driveAuth ?? new DriveAuth();
+  const connectedConsent = backupComposition?.tabletOwnsProvider ?? !driveAuth;
+  driveAuth = backupComposition?.driveAuth ?? driveAuth ?? new DriveAuth({tabletOwnsProvider: true});
   const isolatedBackup = backupComposition?.isolatedBackup ?? new IsolatedBackupHost({driveAuth});
   let backupDocument = Symbol();
   const io=new MaintenanceIO();let tabletDrive,sharedPreferences,portable,notebook,storageInitialization,firstConfiguration,ownedV3,localMode,isolatedRoot,product,basic,model,archive,research,memorySettings,credential,modelCredential,sourceCache,cacheCleanup,conversations,management,restore,notebookRestore,selected,handwriting;
@@ -106,7 +107,7 @@ export async function startHelper({ root, observer = new WiredObserver(), driveA
   sharedPreferences = new SharedPreferencesHost({observer, io, beforeIO: () => invalidatePeers(sharedPreferences)});
   const backupPreferences = new IsolatedBackupPreferences({composition: backupComposition, isolatedBackup, portable, observer,
     restore, notebookRestore, restoreDestination: backupRestoreDestination});
-  tabletDrive = new TabletDriveSetupHost({observer, driveAuth, io, beforeIO: () => invalidatePeers(tabletDrive)});
+  tabletDrive = new TabletDriveSetupHost({observer, driveAuth, connectedConsent, io, beforeIO: () => invalidatePeers(tabletDrive)});
   observer = forget.wrap();
   const token = randomBytes(32).toString('hex');
   let origin;

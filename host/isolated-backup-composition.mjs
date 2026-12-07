@@ -32,9 +32,9 @@ export function createQualifiedBackupReadFactory(acceptNamespace, createDrive = 
 // Trusted host composition. Product entry points leave the read and stage
 // inputs absent until the applicable installed and namespace qualification.
 export function createIsolatedBackupComposition({hostRoot, store = new DriveStore(),
-  backupReadFactory = null, stagingParent = null, excludedRoots = []}) {
-  const driveAuth = new DriveAuth({store, backupReadFactory});
-  const coordinator = backupReadFactory && stagingParent ? new IsolatedBackupDownload({
+  backupReadFactory = null, stagingParent = null, excludedRoots = [], tabletOwnsProvider = false}) {
+  const driveAuth = new DriveAuth({store, backupReadFactory, tabletOwnsProvider});
+  const coordinator = !tabletOwnsProvider && backupReadFactory && stagingParent ? new IsolatedBackupDownload({
     staging: new IsolatedBackupStaging({python: store.python, parent: stagingParent,
       excludedRoots: [store.root, ...excludedRoots]}),
     verifier: new IsolatedBackupVerifier({resourceRoot: path.join(hostRoot, 'buddy-oracle'), python: store.python}),
@@ -75,6 +75,7 @@ export function createIsolatedBackupComposition({hostRoot, store = new DriveStor
   };
 
   return Object.freeze({
+    tabletOwnsProvider,
     driveAuth,
     isolatedBackup,
     downloadSelection,

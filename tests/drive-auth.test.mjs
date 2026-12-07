@@ -427,3 +427,33 @@ test('opaque confirmation refuses a changed grant or stale account before provid
   assert.equal((await f.auth.revoke(id)).status, 'revocation-unconfirmed'); assert.equal(f.state.requests.length, count);
   assert.equal(f.store.grant().value.account.permissionId, 'newer-account');
 });
+
+test('tablet ownership guards former host actions before touching credentials or starting consent', async t => {
+  let accesses = 0;
+  const store = {
+    client() { accesses++; assert.fail('Detached registration read'); },
+    grant() { accesses++; assert.fail('Detached credentials read'); },
+    save() { accesses++; assert.fail('Detached credentials written'); },
+    disconnect() { accesses++; assert.fail('Detached credentials removed'); },
+  };
+  const auth = new DriveAuth({
+    store, tabletOwnsProvider: true,
+    backupReadFactory: () => { accesses++; assert.fail('Host Drive client opened'); },
+  });
+  t.after(() => auth.dispose());
+  for (const status of [auth.status(), await auth.check(), auth.cancel(), auth.disconnect(),
+    await auth.revoke('a'.repeat(64))]) {
+    assert.equal(status.status, 'unavailable');
+    assert.equal(status.error, 'tablet-provider-required');
+    assert.equal(status.account, null);
+    assert.equal(status.checkedAt, null);
+  }
+  for (const result of [await auth.begin(), await auth.beginTabletAuthorization()]) {
+    assert.equal(result.state.error, 'tablet-provider-required');
+    assert.equal(result.authorizationUrl, null);
+  }
+  assert.deepEqual(auth.openBackupRead(new AbortController().signal), {status: 'unavailable'});
+  assert.equal(auth.flow, null);
+  assert.equal(auth.work, null);
+  assert.equal(accesses, 0);
+});

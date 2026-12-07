@@ -63,7 +63,7 @@ app.whenReady().then(async () => {
   const hostRoot = app.isPackaged ? path.join(process.resourcesPath, 'host') : path.join(__dirname, '../host');
   const {createIsolatedBackupComposition} =
     await import(pathToFileURL(path.join(hostRoot, 'isolated-backup-composition.mjs')).href);
-  const backupComposition = createIsolatedBackupComposition({hostRoot});
+  const backupComposition = createIsolatedBackupComposition({hostRoot, tabletOwnsProvider: true});
   if (browserHelperMode) return runBrowserHelper(hostRoot, backupComposition);
   const { WiredObserver, validateResult } = await import(pathToFileURL(path.join(hostRoot, 'observer.mjs')).href);
   const { parseMemoryInspectionRequest, parseMemoryInspectionResult } = await import(pathToFileURL(path.join(hostRoot, 'memory-inspection.mjs')).href);
@@ -149,7 +149,7 @@ app.whenReady().then(async () => {
   isolatedRoot=new IsolatedRootHost({observer:rawObserver,io,beforeIO:()=>invalidatePeers(isolatedRoot),
     hasUnconfirmedBackup:connectionId=>localMode.hasUnconfirmedBackup(connectionId)});
   const {driveAuth, isolatedBackup} = backupComposition;
-  tabletDrive = new TabletDriveSetupHost({observer: rawObserver, driveAuth, io, beforeIO: () => invalidatePeers(tabletDrive)});
+  tabletDrive = new TabletDriveSetupHost({observer: rawObserver, driveAuth, connectedConsent: true, io, beforeIO: () => invalidatePeers(tabletDrive)});
   const {IsolatedBackupPreferences, isManagerMainFrame, watchBackupDocument,
     registerIsolatedBackupHandler, registerPortableConfigurationHandler} =
     await import(pathToFileURL(path.join(hostRoot, 'isolated-backup-preferences.mjs')).href);
@@ -329,7 +329,7 @@ app.whenReady().then(async () => {
     if (!authorized(event, [])) { tabletDrive.invalidate(); throw Error('Tablet Drive caller changed'); }
     const result = parseTabletDriveSetupResult(tabletDrive.assertCurrent(value), request);
     const url = result.tablet_drive.authorizationUrl;
-    if (request.action === 'begin' && url && driveAuth.ownsAuthorizationUrl(url) && process.env.MANAGER_TEST !== '1') {
+    if (request.action === 'begin' && url && (tabletDrive.ownsAuthorizationUrl?.(url) || driveAuth.ownsAuthorizationUrl(url)) && process.env.MANAGER_TEST !== '1') {
       try { await shell.openExternal(url); }
       catch {
         await tabletDrive.request({action: 'cancel', reference: result.tablet_drive.reference});
