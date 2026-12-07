@@ -65,21 +65,32 @@ async function verifyCapacitiesElectron(app, page) {
     const path = require('node:path');
     const host = path.join(app.isPackaged ? process.resourcesPath : app.getAppPath(), 'host');
     const {WiredObserver} = require(path.join(host, 'observer.mjs'));
-    const peer = require(fixturePath).capacitiesBeginFixture();
-    globalThis.electronCapacitiesFixture = peer;
+    const {capacitiesBeginFixture} = require(fixturePath);
+    globalThis.electronCapacitiesFixture = capacitiesBeginFixture({outcome: 'unconfigured'});
+    globalThis.electronCapacitiesRegistered = capacitiesBeginFixture();
     const recordLaunch = async url => { globalThis.electronCapacitiesLaunch = url; };
     shell.openExternal = recordLaunch;
     if (shell.openExternal !== recordLaunch) throw Error('Synthetic shell capture unavailable');
     WiredObserver.prototype.observe = async function () {
-      const result = await peer.observer.observe();
+      const result = await globalThis.electronCapacitiesFixture.observer.observe();
       this.lastObservation = result.observation;
       return result;
     };
-    WiredObserver.prototype.runCapacities = (...args) => peer.observer.runCapacities(...args);
+    WiredObserver.prototype.runCapacities = (...args) => globalThis.electronCapacitiesFixture.observer.runCapacities(...args);
   }, path.resolve('tests/fixtures/capacities-begin.mjs'));
-  await readTabletFor(page, 'product');
-  await page.getByTestId('capacities-connect').click();
   const status = page.getByTestId('capacities-auth-status');
+  const connect = page.getByTestId('capacities-connect');
+  await readTabletFor(page, 'product');
+  await connect.click();
+  await expect(status).toHaveText('Capacities sign-in is unavailable on this tablet.');
+  await expect(connect).toBeEnabled();
+  assert.equal(await app.evaluate(() => globalThis.electronCapacitiesLaunch), undefined);
+
+  await disconnectFor(page, 'product');
+  await app.evaluate(() => { globalThis.electronCapacitiesFixture = globalThis.electronCapacitiesRegistered; });
+  await readTabletFor(page, 'product');
+  await expect(status).toContainText('ready to connect');
+  await connect.click();
   await expect(status).toContainText('Finish sign-in');
   const launched = new URL(await app.evaluate(() => globalThis.electronCapacitiesLaunch));
   assert.equal(launched.origin + launched.pathname, capacitiesAuthorization.authorization_endpoint);

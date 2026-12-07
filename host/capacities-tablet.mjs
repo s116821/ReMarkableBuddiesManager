@@ -104,6 +104,10 @@ export class CapacitiesTablet {
     this.#beforeIO = beforeIO;
   }
 
+  matchesSelection(binding) {
+    return match(this.#observer.lastObservation, binding, BOOT);
+  }
+
   async #owned(selector, binding, reference, { signal, deadline } = {}, write, grant) {
     const disposition = selector === 'disconnect' ? 'operation_disposition' : 'secret_disposition';
     const unstarted = () => {

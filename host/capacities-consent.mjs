@@ -174,19 +174,26 @@ export class CapacitiesConsent {
   #connection = null;
   #disconnectUnknown = null;
   #disposed = false;
+  #canBegin;
+  #unconfiguredTarget = null;
   #state;
 
   constructor({ tablet, openAuthorization, fixture = null } = {}) {
     this.#tablet = tablet;
     this.#openAuthorization = openAuthorization;
     this.#policy = parameters(fixture);
-    const canBegin = fixture ? text(this.#policy.clientId, 256) : typeof tablet?.begin === 'function';
-    const ready = canBegin && typeof openAuthorization === 'function' &&
+    const canBegin = fixture ? text(this.#policy.clientId, 256)
+      : typeof tablet?.begin === 'function' && typeof tablet.matchesSelection === 'function';
+    this.#canBegin = canBegin && typeof openAuthorization === 'function' &&
       ['capture', 'current', 'handoff', 'status'].every(key => typeof tablet?.[key] === 'function');
-    this.#state = state(ready ? 'disconnected' : 'unconfigured');
+    this.#state = state(this.#canBegin ? 'disconnected' : 'unconfigured');
   }
 
-  status() { return this.#state; }
+  status() {
+    if (this.#state.status === 'unconfigured' && this.#unconfiguredTarget &&
+        !this.#tablet.matchesSelection(this.#unconfiguredTarget)) return state('disconnected');
+    return this.#state;
+  }
 
   #live(flow) {
     return this.#flow === flow && !flow.abort.signal.aborted && performance.now() < flow.deadline;
@@ -213,7 +220,7 @@ export class CapacitiesConsent {
     if (this.#flow) {
       this.#finish(this.#flow, this.#flow.dispatched ? 'reconcile-required' : 'canceled');
     }
-    return this.#state;
+    return this.status();
   }
 
   dispose() {
@@ -225,10 +232,11 @@ export class CapacitiesConsent {
   }
 
   async begin() {
-    if (this.#disposed || this.#state.status === 'unconfigured' || this.#flow ||
+    if (this.#disposed || !this.#canBegin || this.#flow ||
         this.#uncertain || this.#statusCheck || this.#connectionTask || this.#disconnectUnknown) {
-      return this.#state;
+      return this.status();
     }
+    this.#unconfiguredTarget = null;
     this.#connection = null;
     const { clientId, issuer, lifetime, port, requestMs, readMs } = this.#policy;
     const flow = { clientId, abort: new AbortController(), deadline: performance.now() + lifetime,
@@ -255,8 +263,10 @@ export class CapacitiesConsent {
         }), signal);
         require(this.#live(flow));
         if (prepared.status === 'unconfigured') {
+          const {connection_id, boot_id} = flow.binding;
+          this.#unconfiguredTarget = {connection_id, boot_id};
           this.#finish(flow, 'unconfigured');
-          return this.#state;
+          return this.status();
         }
         if (prepared.status === 'unresolved') {
           this.#finish(flow, 'selection-changed');

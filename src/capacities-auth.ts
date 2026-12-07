@@ -40,7 +40,7 @@ export const capacitiesLabels: Record<CapacitiesStatus,string> = {
 export const capacitiesActive = (status: CapacitiesStatus) =>
   status === 'starting' || status === 'awaiting-consent' || status === 'handing-off';
 export const capacitiesMayBegin = (status: CapacitiesStatus) =>
-  status === 'disconnected' || status === 'canceled' || status === 'expired' || status === 'denied' ||
+  status === 'disconnected' || status === 'unconfigured' || status === 'canceled' || status === 'expired' || status === 'denied' ||
   status === 'authorization-failed' || status === 'selection-changed' || status === 'not-dispatched';
 export const capacitiesMayCheck = (status: CapacitiesStatus) =>
   status === 'staged' || status === 'reconcile-required';

@@ -167,6 +167,30 @@ test('production unconfigured and invalid tablet receipts never open consent', a
   }
 });
 
+test('a tablet registration refusal stays with its selection and permits a fresh Begin', async t => {
+  const unregistered = capacitiesBeginFixture({outcome: 'unconfigured'});
+  const registered = capacitiesBeginFixture();
+  const observer = {...unregistered.observer};
+  let opens = 0;
+  const broker = new CapacitiesConsent({tablet: new CapacitiesTablet({observer}),
+    openAuthorization: () => { opens++; }});
+  t.after(() => broker.dispose());
+  assert.equal((await broker.begin()).status, 'unconfigured');
+  assert.equal(broker.status().status, 'unconfigured');
+  assert.equal((await broker.begin()).status, 'unconfigured');
+  assert.deepEqual(unregistered.calls.map(call => call.selector), ['capture', 'begin', 'capture', 'begin']);
+  assert.equal(opens, 0);
+
+  Object.assign(observer, registered.observer);
+  assert.equal(broker.status().status, 'disconnected');
+  Object.assign(observer, unregistered.observer);
+  assert.equal(broker.status().status, 'unconfigured');
+  Object.assign(observer, registered.observer);
+  assert.equal((await broker.begin()).status, 'awaiting-consent');
+  assert.deepEqual(registered.calls.map(call => call.selector), ['capture', 'begin']);
+  assert.equal(opens, 1);
+});
+
 test('exact PKCE callback transfers code only once to the original tablet binding', async t => {
   const f = await setup(t);
   assert.deepEqual(await f.broker.begin(), { contract_version: 1, status: 'awaiting-consent' });

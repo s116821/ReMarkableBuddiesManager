@@ -443,7 +443,18 @@ export class App implements OnDestroy {
   readonly runtimeIdentity = signal(this.runtimeController.state);
   private readonly researchController=new ResearchSettingsController(state=>this.research.set(state),()=>{if(typeof document!=='undefined'){const input=document.getElementById('research-choice') as HTMLSelectElement|null;if(input)input.value='keep';}});
   readonly research=signal(this.researchController.state);
-  private readonly connectionController = new ConnectionController(this.host, state => { this.tabletDriveController.clear(); this.firstConfigurationController.discard(); this.clearPortable();this.savedConfigurationController.clear(); this.clearInspectionPeers(); this.memoryInspectionController.clear(); this.savedModeController.clear(); this.memoryController.clear(); this.ownedController.clear(); this.personalizationController.clear(); this.runtimeController.clear(); this.connection.set(state); if (state.status === 'observed' && this.host.firstConfiguration) void this.firstConfigurationController.retained(this.host.firstConfiguration); if (state.status === 'observed' && this.host.tabletDriveSetup) void this.tabletDriveController.loadRetained(); });
+  private readonly connectionController = new ConnectionController(this.host, state => {
+    const previous = this.connection().observation;
+    this.tabletDriveController.clear(); this.firstConfigurationController.discard(); this.clearPortable(); this.savedConfigurationController.clear();
+    this.clearInspectionPeers(); this.memoryInspectionController.clear(); this.savedModeController.clear(); this.memoryController.clear();
+    this.ownedController.clear(); this.personalizationController.clear(); this.runtimeController.clear(); this.connection.set(state);
+    const tablet = state.observation;
+    if (tablet && (tablet.connection_id !== previous?.connection_id || tablet.boot_id !== previous.boot_id)) {
+      void this.capacitiesController.refresh();
+    }
+    if (state.status === 'observed' && this.host.firstConfiguration) void this.firstConfigurationController.retained(this.host.firstConfiguration);
+    if (state.status === 'observed' && this.host.tabletDriveSetup) void this.tabletDriveController.loadRetained();
+  });
   readonly connection = signal(this.connectionController.state);
   readonly profile = computed(() => resolveDeviceProfile(this.connection()));
   readonly storageCategories = [

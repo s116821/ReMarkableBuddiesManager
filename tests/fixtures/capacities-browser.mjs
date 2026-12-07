@@ -3,14 +3,16 @@ import {chromium, expect} from '@playwright/test';
 import assert from 'node:assert/strict';
 import {startHelper} from '../../host/browser-helper.mjs';
 import {authorization, capacitiesBeginFixture} from './capacities-begin.mjs';
-import {readTabletFor, showPanel} from './navigation.mjs';
+import {disconnectFor, readTabletFor, showPanel} from './navigation.mjs';
 
 // Actual built renderer/helper/popup boundary. Chromium refuses provider DNS
 // locally with proxies disabled. Only the tablet CLI responses are fixtures.
 export async function verifyCapacitiesBrowser(root) {
   const {promise: browserProtected, resolve: releaseConsent} = Promise.withResolvers();
+  const unregistered = capacitiesBeginFixture({outcome: 'unconfigured'});
   const fixture = capacitiesBeginFixture({beforeBegin: () => browserProtected});
-  const helper = await startHelper({root, observer: fixture.observer});
+  const observer = {...unregistered.observer};
+  const helper = await startHelper({root, observer});
   let browser;
   try {
     browser = await chromium.launch({args: [
@@ -45,6 +47,16 @@ export async function verifyCapacitiesBrowser(root) {
     await readTabletFor(page, 'product');
     await expect(page.getByTestId('capacities-auth-status')).toContainText('ready to connect');
     await expect(page.getByTestId('capacities-connect')).toBeEnabled();
+    await page.getByTestId('capacities-connect').click();
+    await expect(page.getByTestId('capacities-auth-status')).toHaveText('Capacities sign-in is unavailable on this tablet.');
+    await expect(page.getByTestId('capacities-connect')).toBeEnabled();
+    assert.deepEqual(unregistered.calls.map(call => call.selector), ['capture', 'begin']);
+    assert.equal(navigation.length, 0);
+
+    await disconnectFor(page, 'product');
+    Object.assign(observer, fixture.observer);
+    await readTabletFor(page, 'product');
+    await expect(page.getByTestId('capacities-auth-status')).toContainText('ready to connect');
     const [popup] = await Promise.all([
       context.waitForEvent('page', {timeout: 5000}),
       page.getByTestId('capacities-connect').click(),
