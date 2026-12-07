@@ -18,7 +18,10 @@ MAX_DRIVE_REQUEST = ((MAX_DRIVE_INPUT + 2) // 3) * 4 + 512
 PREFIX = '/usr/bin/env -i HOME=/home/root PATH=/opt/bin:/usr/bin:/bin REMARKABLE_BUDDIES_CONFIG=/home/root/.config/remarkable-buddies/config.json /opt/bin/reader-buddy --sync-mode-operation '
 PROVISION = 'provision-isolated-backup'
 DRIVE = 'drive-credential'
-REQUEST_BUDGET_MS = {'inspect': 12000, 'choose': 12000, PROVISION: 45000, DRIVE: 12000}
+BACKUP_READ = 'read-isolated-backup'
+MAX_BACKUP_READ_INPUT = 512
+MAX_BACKUP_READ_RESPONSE = 32 * 1024
+REQUEST_BUDGET_MS = {'inspect': 12000, 'choose': 12000, PROVISION: 45000, DRIVE: 12000, BACKUP_READ: 45000}
 DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata'
 DRIVE_REFUSALS = ('invalid-input', 'unsupported', 'busy', 'conflict', 'unavailable')
 DRIVE_CONSENT_FIELDS = {
@@ -333,6 +336,62 @@ def drive_report(report, expected):
             drive_check(drive_matches(current['slot'], expected['desired']))
 
 
+def backup_read_request(body, budget_ms):
+    value = parse(body, MAX_BACKUP_READ_INPUT)
+    action = value.get('action') if isinstance(value, dict) else None
+    fields = 'action budget_ms control_version expected_mode operation'
+    if action == 'list':
+        if 'cursor' in value:
+            fields += ' cursor'
+            if not digest(value['cursor']):
+                raise ValueError('backup read cursor refused')
+    elif action == 'select':
+        fields += ' revision'
+        if not digest(value.get('revision')):
+            raise ValueError('backup read revision refused')
+    else:
+        raise ValueError('backup read action refused')
+    exact(value, fields)
+    drive_token(value['expected_mode'])
+    if (type(value['control_version']) is not int or value['control_version'] != 1
+            or not uuid(value['operation']) or type(value['budget_ms']) is not int
+            or not 1 <= value['budget_ms'] <= budget_ms):
+        raise ValueError('backup read request refused')
+    return value
+
+
+def backup_read_report(report, expected):
+    nested = isinstance(report, dict) and 'isolated_backup_read' in report
+    exact(report, 'report_version operation status incomplete activation_performed data'
+          + (' isolated_backup_read' if nested else ''))
+    if (type(report['report_version']) is not int or report['report_version'] != 1
+            or report['operation'] != BACKUP_READ or report['activation_performed'] is not False
+            or report['data'] is not None or report['status'] not in
+            ('ok', 'unsupported', 'busy', 'conflict', 'unavailable', 'invalid-input', 'failed')
+            or report['incomplete'] is not (report['status'] in ('unavailable', 'failed'))):
+        raise ValueError('backup read report refused')
+    if not nested:
+        if report['status'] == 'ok':
+            raise ValueError('backup read receipt missing')
+        return
+    receipt = report['isolated_backup_read']
+    outcome = receipt.get('outcome') if isinstance(receipt, dict) else None
+    fields = 'action operation outcome'
+    if report['status'] == 'ok':
+        if expected['action'] == 'list' and outcome == 'listed':
+            fields += ' device backup epoch revisions next_cursor'
+        elif expected['action'] == 'select' and outcome == 'selected':
+            fields += ' device backup epoch revision marker_b64 data_backup portable_configuration'
+        else:
+            raise ValueError('backup read action mismatch')
+    elif (report['status'], outcome) not in (
+            ('unsupported', 'provider-binding-unqualified'), ('unavailable', 'authorization-required')):
+        raise ValueError('backup read outcome mismatch')
+    exact(receipt, fields)
+    if receipt['action'] != expected['action'] or receipt['operation'] != expected['operation']:
+        raise ValueError('backup read operation mismatch')
+
+
 def request(raw):
     v = parse(raw, MAX_DRIVE_REQUEST)
     exact(v, 'connection_id boot_id selector input_base64 budget_ms')
@@ -346,6 +405,9 @@ def request(raw):
         return v
     if len(raw) > MAX_REQUEST:
         raise ValueError('input refused')
+    if selector == BACKUP_READ:
+        backup_read_request(decode_base64(v['input_base64'], MAX_BACKUP_READ_INPUT), v['budget_ms'])
+        return v
     if selector == 'inspect':
         if v['input_base64'] is not None:
             raise ValueError('input refused')
@@ -369,17 +431,24 @@ def execute(transport, v, deadline=None):
         return value
     selector = v['selector']
     drive = selector == DRIVE
-    if drive:
-        body = decode_base64(v['input_base64'], MAX_DRIVE_INPUT)
-        expected = drive_request(body)
+    backup_read = selector == BACKUP_READ
+    if drive or backup_read:
+        body = decode_base64(v['input_base64'], MAX_DRIVE_INPUT if drive else MAX_BACKUP_READ_INPUT)
+        expected = drive_request(body) if drive else backup_read_request(body, v['budget_ms'])
+    output_limit = MAX_BACKUP_READ_RESPONSE if backup_read else MAX_RESPONSE
+    strict_eof = drive or backup_read
     remaining()
     before = shared.inspect(transport)
     remaining()
     if before['boot_id'] != v['boot_id']:
         raise shared.Refusal('cable-lost')
     provisioning = selector == PROVISION
-    bounded_ack = provisioning or drive
-    command_deadline = min(deadline, time.monotonic() + (35 if provisioning else 8)) if bounded_ack else None
+    bounded_ack = provisioning or strict_eof
+    command_deadline = None
+    if backup_read:
+        command_deadline = deadline
+    elif bounded_ack:
+        command_deadline = min(deadline, time.monotonic() + (35 if provisioning else 8))
     channel = transport.open_session(timeout=min(2, remaining()))
     timed_out = threading.Event()
     timer = None
@@ -404,7 +473,7 @@ def execute(transport, v, deadline=None):
         channel.exec_command(PREFIX + selector + ('' if selector == 'inspect' else ' --sync-mode-input -'))
         command_remaining()
         if selector != 'inspect':
-            channel.sendall(body if drive else base64.b64decode(v['input_base64'], validate=True))
+            channel.sendall(body if strict_eof else base64.b64decode(v['input_base64'], validate=True))
         command_remaining()
         try:
             channel.shutdown_write()
@@ -419,16 +488,16 @@ def execute(transport, v, deadline=None):
             while channel.recv_ready():
                 command_remaining()
                 output.extend(channel.recv(4096))
-                if len(output) > MAX_RESPONSE:
+                if len(output) > output_limit:
                     raise ValueError('oversized response')
             while channel.recv_stderr_ready():
                 command_remaining()
                 discarded += len(channel.recv_stderr(4096))
                 if discarded > 8192:
                     raise ValueError('oversized diagnostics')
-            if drive and channel.closed and not channel.eof_received:
-                raise ValueError('Drive credential response EOF missing')
-            if ((not drive or channel.eof_received) and channel.exit_status_ready()
+            if strict_eof and channel.closed and not channel.eof_received:
+                raise ValueError('Response EOF missing')
+            if ((not strict_eof or channel.eof_received) and channel.exit_status_ready()
                     and not channel.recv_ready() and not channel.recv_stderr_ready()):
                 break
             time.sleep(.01)
@@ -444,14 +513,17 @@ def execute(transport, v, deadline=None):
             if timed_out.is_set():
                 raise shared.Refusal('timeout')
     one_line = output.endswith(b'\n') and output.count(b'\n') == 1
-    report = parse(output, MAX_RESPONSE) if code == 0 and one_line and (not drive or not discarded) else None
+    report = parse(output, output_limit) if code == 0 and one_line and (not strict_eof or not discarded) else None
     if report is not None:
         if drive:
             drive_report(report, expected)
+        elif backup_read:
+            backup_read_report(report, expected)
         else:
             report_shape(report, selector)
     unsupported_codes = (2,) if drive and expected['action'] == 'check-connection' else (2, 126, 127)
-    status = 'reported' if report is not None else 'unsupported' if code in unsupported_codes else 'unavailable'
+    unsupported = code in unsupported_codes and (not backup_read or not output)
+    status = 'reported' if report is not None else 'unsupported' if unsupported else 'unavailable'
     remaining()
     if shared.inspect(transport) != before:
         raise shared.Refusal('cable-lost')

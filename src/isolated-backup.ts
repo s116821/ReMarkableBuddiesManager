@@ -27,12 +27,15 @@ const labels: Record<IsolatedBackupStatus, string> = {
   observed: 'Choose a backup revision.',
   empty: 'No backup revisions were found in the verified Drive location.',
   selected: 'Backup revision selected. Download and restore are separate steps.',
-  unqualified: 'Manager hasn’t verified access to Buddy’s backup location with this Drive connection.',
+  unqualified: 'Cloud backup browsing is unavailable with this tablet’s current Drive setup.',
+  'authorization-required': 'Buddy needs valid Google Drive authorization. Check the tablet’s Google Drive connection.',
+  'mode-required': 'Set up isolated backup on this tablet to browse its cloud backups.',
+  'tablet-busy': 'Buddy storage is in use. Try again after tablet maintenance is available.',
   unavailable: 'Could not check cloud backups. Check your Drive connection and try again.',
   invalid: 'Manager could not verify the backup information.',
   incomplete: 'The backup check was incomplete. Run a new scan to try again.',
-  invalidated: 'The backup check was cancelled or expired. Run a new scan.',
-  unsupported: 'This backup revision uses an unsupported format.',
+  invalidated: 'The backup check is no longer current. Read tablet state again and run a new scan.',
+  unsupported: 'This version of Buddy cannot provide the requested cloud backup information.',
   busy: 'Another backup check is still running.',
 };
 const downloadLabels: Record<IsolatedBackupDownloadResult['status'], string> = {

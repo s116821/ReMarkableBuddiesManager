@@ -1043,10 +1043,45 @@
 @if (app.isView('backup','cloud')) {
   <section class="ui-panel" aria-labelledby="cloud-backups-title">
     <h2 id="cloud-backups-title">Cloud backups</h2>
-    @if (app.connection().status === 'observed') {
-      <p>Cloud backup browsing requires a supported Drive operation on this tablet.</p>
-    } @else {
+    @if (app.connection().status !== 'observed') {
       <p>Reconnect your tablet to check for cloud backups.</p>
+    } @else if (!app.host.isolatedBackup) {
+      <p>This Manager host cannot check cloud backups.</p>
+    } @else {
+      <p>Check the connected tablet’s Google Drive backup and choose a revision.</p>
+      <div class="my-3 flex flex-wrap gap-3">
+        <button class="ui-button ui-button-secondary" type="button" (click)="app.scanCloudBackups()" [disabled]="!app.canBrowseCloudBackups()">Scan for cloud backups</button>
+        @if (app.cloudBackup().busy || app.cloudBackup().backups.length) {
+          <button class="ui-button ui-button-secondary" type="button" (click)="app.clearCloudBackups()">{{ app.cloudBackup().busy ? 'Cancel backup check' : 'Clear backup results' }}</button>
+        }
+      </div>
+      <p role="status" data-testid="cloud-backup-status">{{ app.cloudBackup().message }}</p>
+      @if (app.cloudBackup().backups.length) {
+        <ul class="my-3 space-y-4" data-testid="cloud-backup-list">
+          @for (backup of app.cloudBackup().backups; track backup.backup) {
+            <li class="wrap-anywhere">
+              <p class="font-semibold">Backup {{ backup.backup }}</p>
+              <p class="text-sm text-muted">Device {{ backup.device }}</p>
+              <ul class="mt-2 space-y-2">
+                @for (revision of backup.revisions.slice().reverse(); track revision.reference) {
+                  <li class="flex flex-wrap items-center gap-2">
+                    <code>{{ revision.sha256.slice(0, 12) }}</code>
+                    @if (revision.newestObserved) { <span>Newest in this scan</span> }
+                    <button class="ui-button ui-button-secondary" type="button" (click)="app.selectCloudBackup(revision.reference)" [disabled]="!app.canBrowseCloudBackups() || app.cloudBackup().selectedChoice === revision.reference">
+                      {{ app.cloudBackup().selectedChoice === revision.reference ? 'Selected revision' : 'Select revision' }}
+                    </button>
+                  </li>
+                }
+              </ul>
+            </li>
+          }
+        </ul>
+      }
+      @if (app.cloudBackup().selected; as selected) {
+        <p class="my-3 wrap-anywhere" data-testid="cloud-backup-selection">Verified revision marker <code>{{ selected.sha256 }}</code>.</p>
+        <p>Cloud download is unavailable in this preview. To restore an archive you already have, open Export &amp; restore.</p>
+        <button class="ui-button ui-button-secondary" type="button" (click)="app.navigate('backup', 'archives')">Open Export &amp; restore</button>
+      }
     }
   </section>
 }

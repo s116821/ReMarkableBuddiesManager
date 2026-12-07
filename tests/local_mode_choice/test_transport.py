@@ -94,6 +94,45 @@ class Transport(unittest.TestCase):
             with self.assertRaises(ValueError):
                 q.request(json.dumps(choose(dict(body, choice=invalid))).encode())
 
+    def test_backup_read_uses_fixed_stdin_and_larger_bounded_receipt(self):
+        expected = {'action': 'select', 'revision': 'd' * 64, 'control_version': 1, 'operation': BOOT,
+                    'expected_mode': ORIGINAL['expected'], 'budget_ms': 28000}
+        body = json.dumps(expected).encode()
+        packet = dict(REQUEST, selector=q.BACKUP_READ, budget_ms=30000,
+                      input_base64=base64.b64encode(body).decode())
+        v = q.request(json.dumps(packet).encode())
+        receipt = {'action': 'select', 'operation': BOOT, 'outcome': 'selected', 'device': BOOT, 'backup': COLLECTION,
+                   'epoch': BOOT, 'revision': {'reference': expected['revision'], 'marker_sha256': 'c' * 64},
+                   'marker_b64': base64.b64encode(b'x' * 16384).decode(),
+                   'data_backup': {'bytes': 1, 'sha256': 'b' * 64},
+                   'portable_configuration': {'bytes': 2, 'sha256': 'a' * 64}}
+        report = dict(REPORT, operation=q.BACKUP_READ, status='ok', incomplete=False, isolated_backup_read=receipt)
+        raw = json.dumps(report).encode() + b'\n'
+        self.assertGreater(len(raw), q.MAX_RESPONSE)
+        transport, channel = self.channel(raw)
+        channel.eof_received = True
+        channel.closed = False
+        with patch.object(q.shared, 'inspect', return_value={'boot_id': BOOT}):
+            result = q.execute(transport, v)
+        channel.exec_command.assert_called_once_with(q.PREFIX + 'read-isolated-backup --sync-mode-input -')
+        channel.sendall.assert_called_once_with(body)
+        self.assertEqual(base64.b64decode(result['_local_mode_raw']['stdout_base64']), raw)
+
+        for change in ({'budget_ms': 30001}, {'cursor': 'd' * 64}, {'action': 'write'}, {'revision': 'unlisted text'}):
+            bad = json.dumps({**expected, **change}).encode()
+            with self.assertRaises(ValueError):
+                q.request(json.dumps(dict(packet, input_base64=base64.b64encode(bad).decode())).encode())
+
+        with patch.object(q.shared, 'inspect', return_value={'boot_id': BOOT}):
+            old, channel = self.channel(b'', code=2)
+            channel.eof_received = True
+            self.assertEqual(q.execute(old, v)['_local_mode_raw'], {'status': 'unsupported', 'stdout_base64': None})
+            receipt['operation'] = COLLECTION
+            wrong, channel = self.channel(json.dumps(report).encode() + b'\n')
+            channel.eof_received = True
+            with self.assertRaises(ValueError):
+                q.execute(wrong, v)
+
     def test_drive_opens_only_the_existing_fixed_selector_and_preserves_exact_bytes(self):
         raw_credential = json.dumps(drive_credential()).encode()
         raw_credential = raw_credential.ljust(48 * 1024, b' ')

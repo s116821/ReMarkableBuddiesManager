@@ -1,4 +1,4 @@
-import {showPanel,readTabletFor} from './fixtures/navigation.mjs';
+import {disconnectFor, showPanel, readTabletFor} from './fixtures/navigation.mjs';
 import assert from 'node:assert/strict';
 import {lstat, mkdtemp, realpath, rm} from 'node:fs/promises';
 import {request as httpRequest} from 'node:http';
@@ -6,11 +6,59 @@ import os from 'node:os';
 import path from 'node:path';
 import {chromium, _electron as electron, expect} from '@playwright/test';
 import {identity} from './fixtures/isolated-backup-preferences.mjs';
+import {markerHash} from './fixtures/tablet-backup-read.mjs';
 import {tablet as firstConfigurationTablet} from './fixtures/first-configuration.mjs';
 
 // Source-derived synthetic provider frames. The real host, transport and UI
 // consume them, but they are not live Drive or producer-emitted evidence.
 const packaged = process.argv.includes('--packaged');
+
+async function verifyTabletCatalogue(page, app) {
+  await app.evaluate(({app}, fixturePath) => {
+    const require = process.mainModule.require.bind(process.mainModule);
+    const path = require('node:path');
+    const host = path.join(app.isPackaged ? process.resourcesPath : app.getAppPath(), 'host');
+    const {WiredObserver} = require(path.join(host, 'observer.mjs'));
+    const fixture = require(fixturePath).backupReadFixture();
+    globalThis.tabletBackupFixture = fixture;
+    WiredObserver.prototype.observe = fixture.observer.observe;
+    WiredObserver.prototype.run = fixture.observer.run;
+  }, path.resolve('tests/fixtures/tablet-backup-read.mjs'));
+
+  await readTabletFor(page, 'cloud');
+  const button = name => page.getByRole('button', {name, exact: true});
+  const scan = button('Scan for cloud backups');
+  const status = page.getByTestId('cloud-backup-status');
+  const scenarios = [
+    ['old', 'This version of Buddy cannot provide the requested cloud backup information.'],
+    ['unqualified', 'Cloud backup browsing is unavailable with this tablet’s current Drive setup.'],
+    ['authorization-required', 'Buddy needs valid Google Drive authorization. Check the tablet’s Google Drive connection.'],
+    ['available', 'Choose a backup revision.'],
+  ];
+  for (const [scenario, message] of scenarios) {
+    await app.evaluate((_electron, value) => globalThis.tabletBackupFixture.setScenario(value), scenario);
+    await scan.click();
+    await expect(status).toHaveText(message);
+    if (scenario !== 'available') await expect(page.getByTestId('cloud-backup-list')).toHaveCount(0);
+  }
+  const revisions = page.getByTestId('cloud-backup-list');
+  await expect(revisions.getByText('Newest in this scan')).toBeVisible();
+  await expect(button('Select revision')).toHaveCount(2);
+  await button('Select revision').last().click();
+  await expect(page.getByTestId('cloud-backup-selection')).toContainText(markerHash);
+  await expect(button('Download and verify')).toHaveCount(0);
+  await expect(button('Preview backup data restore')).toHaveCount(0);
+  const requests = await app.evaluate(() => globalThis.tabletBackupFixture.requests.map(row => row.action));
+  assert.deepEqual(requests, ['list', 'list', 'list', 'list', 'select']);
+
+  await button('Open Export & restore').click();
+  await expect(page.getByTestId('nav-backup-archives')).toHaveAttribute('aria-current', 'page');
+  await showPanel(page, 'cloud');
+  await expect(page.getByTestId('cloud-backup-selection')).toHaveCount(0);
+  await disconnectFor(page, 'cloud');
+  await expect(scan).toHaveCount(0);
+  await expect(revisions).toHaveCount(0);
+}
 
 async function isolate(context, origin) {
   await context.route('**/*', route => {
@@ -160,7 +208,7 @@ async function verifyPackagedBrowser(executablePath, env) {
         const response = await fetch('/manager-isolated-backup', {method: 'POST',
           headers: {'Content-Type': 'application/json'}, body: JSON.stringify({version: 1, action: 'status', operation})});
         return (await response.json()).status;
-      }, pending.operation)).toBe('unavailable');
+      }, pending.operation)).toBe('invalidated');
       await packagedPreviewRefusal(page, app);
 
       const button = name => page.getByRole('button', {name, exact: true});
@@ -192,6 +240,7 @@ async function verifyPackagedBrowser(executablePath, env) {
       await expect(page.getByTestId('tablet-model')).toHaveCount(0);
       assert.equal(await app.evaluate(() => globalThis.fixtureFirstConfigurationCalls), 0);
 
+      await verifyTabletCatalogue(page, app);
       assert.equal(await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows().length), 0);
     } finally { await browser.close(); }
     await verifyQuitWaitsForRestore(app);
@@ -232,11 +281,10 @@ try {
     const scan = await request({version: 1, action: 'scan'});
     assert.equal(scan.status, 'scanning');
     await expect.poll(async () => (await request({version: 1, action: 'status', operation: scan.operation})).status)
-      .toBe('unavailable');
-    if (packaged) {
-      await packagedPreviewRefusal(page, app);
-      await verifyQuitWaitsForRestore(app);
-    }
+      .toBe('invalidated');
+    if (packaged) await packagedPreviewRefusal(page, app);
+    await verifyTabletCatalogue(page, app);
+    if (packaged) await verifyQuitWaitsForRestore(app);
   } finally { await app.close(); }
 } finally {
   const canonicalProfile = await realpath(profile);
@@ -247,4 +295,4 @@ try {
     currentProfile.ino === originalProfile.ino, 'Temporary Electron profile changed before teardown');
   await rm(canonicalProfile, {recursive: true});
 }
-console.log('Electron kept cloud lookup unavailable without tablet retrieval');
+console.log('Electron listed and selected a wired tablet backup, withheld download, and cleared on disconnect');

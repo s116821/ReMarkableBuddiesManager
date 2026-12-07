@@ -44,7 +44,8 @@ async function syntheticChild(t, mode, options = {}) {
         local_mode_raw:{status:'reported', stdout_base64:bytes.toString('base64')}};
       if (mode === 'bad-base64') value.local_mode_raw.stdout_base64 = '%%%%';
       let output = JSON.stringify(value);
-      const limit = mode === 'exact' ? 24576 : mode === 'over' ? 24577 : 0;
+      const limits = {exact: 24576, over: 24577, 'catalogue-exact': 49152, 'catalogue-over': 49153};
+      const limit = limits[mode];
       if (limit) output += ' '.repeat(limit - Buffer.byteLength(output));
       process.stdout.write(output);
     });
@@ -109,4 +110,16 @@ test('provisioning child honors cancellation and the independent observer timeou
   assert.deepEqual(result.local_mode_raw, { status:'unavailable', stdout_base64:null });
   assert.equal((await readFile(timed.record, 'utf8')).trim().split('\n').length, 1);
   assert.equal(timed.observer.active, null);
+});
+
+test('only the connected backup selector admits its larger bounded child reply', async t => {
+  const exact = await syntheticChild(t, 'catalogue-exact');
+  assert.equal((await run(exact.observer, exact.request)).status, 'observation-unavailable');
+  const request = {...exact.request, selector: 'read-isolated-backup'};
+  const value = await run(exact.observer, request);
+  assert.equal(value.status, 'observed');
+  assert.deepEqual(Buffer.from(value.local_mode_raw.stdout_base64, 'base64'), exact.report);
+
+  const oversized = await syntheticChild(t, 'catalogue-over');
+  assert.equal((await run(oversized.observer, request)).status, 'observation-unavailable');
 });
