@@ -449,7 +449,8 @@ def execute(transport, v, deadline=None):
             drive_report(report, expected)
         else:
             report_shape(report, selector)
-    status = 'reported' if report is not None else 'unsupported' if code in (2, 126, 127) else 'unavailable'
+    unsupported_codes = (2,) if drive and expected['action'] == 'check-connection' else (2, 126, 127)
+    status = 'reported' if report is not None else 'unsupported' if code in unsupported_codes else 'unavailable'
     remaining()
     if shared.inspect(transport) != before:
         raise shared.Refusal('cable-lost')

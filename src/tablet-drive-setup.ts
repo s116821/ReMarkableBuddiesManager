@@ -23,6 +23,7 @@ const labels: Record<TabletDriveSetupState, string> = {
   'authorization-required': 'The tablet says Google Drive needs new consent.',
   'finish-unconfirmed': 'The result could not be confirmed. Check the tablet’s Drive connection before trying again.',
 };
+const checkUnavailable = 'Could not read Drive status from the tablet. Check the wired connection and that a compatible Buddy is installed.';
 
 export class TabletDriveSetupController {
   state: UiState = {busy: false, status: labels.none, view: null, retained: [], uncertain: false};
@@ -86,7 +87,9 @@ export class TabletDriveSetupController {
         return;
       }
       const uncertain = ['unknown', 'unresolved'].includes(view.state) || request.action === 'retained' && this.state.uncertain;
-      this.publish({busy: false, view, retained: view.retained, status: uncertain && view.state === 'none' ? labels.unknown : labels[view.state], uncertain});
+      const status = request.action === 'check-connection' && view.state === 'unavailable'
+        ? checkUnavailable : uncertain && view.state === 'none' ? labels.unknown : labels[view.state];
+      this.publish({busy: false, view, retained: view.retained, status, uncertain});
       if (view.state === 'authorizing' && view.reference && this.target) {
         const target = {...this.target}, reference = view.reference;
         this.pollTimer = setTimeout(() => {
@@ -96,7 +99,8 @@ export class TabletDriveSetupController {
       }
     } catch {
       if (generation === this.generation) this.publish({busy: false, view: null,
-        status: request.action === 'confirm' ? 'The response was lost. Refresh pending changes to check the original result.' : labels.unavailable,
+        status: request.action === 'confirm' ? 'The response was lost. Refresh pending changes to check the original result.'
+          : request.action === 'check-connection' ? checkUnavailable : labels.unavailable,
         uncertain: request.action === 'confirm' || this.state.uncertain});
     } finally {
       clearTimeout(timer);

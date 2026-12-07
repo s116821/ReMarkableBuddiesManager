@@ -172,6 +172,16 @@ class Transport(unittest.TestCase):
         with self.assertRaises(ValueError):
             q.drive_report(dict(status, connection=connection), q.drive_request(json.dumps(check).encode()))
 
+    def test_drive_check_distinguishes_an_unavailable_command_from_an_unsupported_cli(self):
+        packet = drive_input({'control_version': 1, 'action': 'check-connection'})
+        for code, expected in [(126, 'unavailable'), (127, 'unavailable'), (2, 'unsupported')]:
+            with self.subTest(code=code):
+                transport, channel = self.channel(b'', code=code)
+                channel.eof_received, channel.closed = True, False
+                with patch.object(q.shared, 'inspect', return_value={'boot_id': BOOT}):
+                    result = q.execute(transport, q.request(json.dumps(packet).encode()))
+                self.assertEqual(result['_local_mode_raw'], {'status': expected, 'stdout_base64': None})
+
     def test_drive_request_bounds_and_rejected_shape_precede_inspection(self):
         credential = drive_credential()
         raw = json.dumps(credential).encode()
