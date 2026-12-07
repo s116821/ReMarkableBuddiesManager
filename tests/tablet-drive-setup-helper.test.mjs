@@ -172,7 +172,7 @@ async function electronBridge(f, {openExternal = async () => {}, testMode = fals
   runInNewContext(inline, {
     ipcMain: {handle(name, fn) { assert.equal(name, channel); handler = fn; }},
     authorized: (caller, args) => args.length === 0 && isManagerMainFrame(caller, window, ui, false),
-    parseTabletDriveSetupRequest, parseTabletDriveSetupResult, tabletDrive: f.host, driveAuth: f.auth,
+    parseTabletDriveSetupRequest, parseTabletDriveSetupResult, tabletDrive: f.host,
     shell: {openExternal: async url => { opens.push(url); await openExternal(url); }},
     process: {env: testMode ? {MANAGER_TEST: '1'} : {}}, backupDocument: () => frame
   });
@@ -209,7 +209,7 @@ test('actual Electron handler source and preload reject wrong arity, caller and 
 test('Electron handler calls the mocked external shell only for a host-owned Begin consent URL', async t => {
   for (const options of [{owned: true, testMode: false}, {owned: false, testMode: false}, {owned: true, testMode: true}]) {
     const f = fixture(); t.after(() => f.host.dispose());
-    if (!options.owned) f.auth.ownsAuthorizationUrl = () => false;
+    f.host.ownsAuthorizationUrl = url => options.owned && url === consentUrl;
     const bridge = await electronBridge(f, options);
     const authorizing = await bridge.preload.tabletDriveSetup(begin('connect'));
     const expected = options.owned && !options.testMode ? [consentUrl] : [];
@@ -230,6 +230,7 @@ function deferred() {
 test('Electron handler rechecks the caller after the host reply and after opening the owned URL', {timeout: 5000}, async t => {
   for (const phase of ['host', 'shell']) {
     const f = fixture(); t.after(() => f.host.dispose());
+    f.host.ownsAuthorizationUrl = url => url === consentUrl;
     const entered = deferred(), release = deferred();
     const hold = async () => { entered.resolve(); await release.promise; };
     if (phase === 'host') {

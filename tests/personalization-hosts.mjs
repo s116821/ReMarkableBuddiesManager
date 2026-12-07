@@ -57,7 +57,7 @@ async function verify(page, setFailure, capture, readSaved) {
   await disconnectFor(page,'personalization'); assert.equal(await field.count(),0); assert.equal(await read.isDisabled(),true);
   assert.equal(await page.evaluate(() => typeof window.require),'undefined'); assert.equal(await page.evaluate(() => typeof window.process),'undefined');
 }
-const helper = await startHelper({ root: path.resolve('dist/manager/browser'), observer: { observe: async () => inspect(), personalization: async q => respond(q), cancel: () => ({ contract_version: 1, status: 'cancelled', observation: null }) }, driveAuth: { status: async () => ({ contract_version: 1,status:'unconfigured',account:null,checkedAt:null,error:null,authorizationId:null,backupReady:false }), dispose() {} } });
+const helper = await startHelper({ root: path.resolve('dist/manager/browser'), observer: { observe: async () => inspect(), personalization: async q => respond(q), cancel: () => ({ contract_version: 1, status: 'cancelled', observation: null }) } });
 const browser = await chromium.launch();
 try {
   const context = await browser.newContext(); await isolate(context, helper.origin); const page = await context.newPage(); await page.goto(helper.origin+'/preview/');

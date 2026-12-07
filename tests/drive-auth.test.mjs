@@ -5,9 +5,8 @@ import { mkdtemp, writeFile, readFile, rm, chmod, symlink, mkdir, copyFile, read
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { pathToFileURL } from 'node:url';
-const { DriveAuth, DRIVE_SCOPE } = await import(process.env.MANAGER_DRIVE_BUNDLE ? pathToFileURL(path.resolve(process.env.MANAGER_DRIVE_BUNDLE)).href : '../host/drive-auth.mjs');
-import { DriveStore } from '../host/drive-store.mjs';
+import {DriveAuth, DRIVE_SCOPE} from './fixtures/detached-drive-auth.mjs';
+import { DriveStore } from './fixtures/detached-drive-store.mjs';
 
 const CLIENT = '123456789012-fixture.apps.googleusercontent.com';
 const config = { schema: 1, type: 'google-desktop', clientId: CLIENT, clientSecret: null };
@@ -85,13 +84,15 @@ test('a distributed desktop client signs in two fresh profiles to their own Driv
   t.after(() => rm(temp, { recursive: true, force: true }));
   const host = path.join(temp, 'host');
   await mkdir(host);
-  for (const file of ['drive-store.mjs', 'drive_store.py', 'drive-read-guard.mjs', 'drive-read-guard.py', 'windows_wired.py', 'wired_observer.py']) {
+  for (const file of ['drive_store.py', 'windows_wired.py', 'wired_observer.py']) {
     await copyFile(new URL('../host/' + file, import.meta.url), path.join(host, file));
   }
+  const script = path.join(host, 'detached_drive_store.py');
+  await copyFile(new URL('./fixtures/detached_drive_store.py', import.meta.url), script);
+  await copyFile(new URL('./fixtures/drive-read-guard.py', import.meta.url), path.join(host, 'drive-read-guard.py'));
   const registrationFile = path.join(host, 'google-drive-client-id');
   await writeFile(registrationFile, CLIENT + '\n');
-  const {DriveStore: InstalledStore} = await import(pathToFileURL(path.join(host, 'drive-store.mjs')).href);
-  const profile = name => new InstalledStore({root: path.join(temp, name, 'drive-auth'), python});
+  const profile = name => new DriveStore({root: path.join(temp, name, 'drive-auth'), python, script});
   const first = profile('first'), second = profile('second');
   const a = await fixture(t, {store: first}), b = await fixture(t, {store: second});
   assert.equal(a.auth.status().status, 'disconnected');

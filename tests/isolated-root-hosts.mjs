@@ -166,7 +166,6 @@ try {
       const path = require('node:path'), crypto = require('node:crypto');
       const root = path.join(app.isPackaged ? process.resourcesPath : app.getAppPath(), 'host');
       const {WiredObserver} = require(path.join(root, 'observer.mjs'));
-      const {DriveAuth} = require(path.join(root, 'drive-auth.mjs'));
       const {DriveStore} = require(path.join(root, 'drive-store.mjs'));
       const sorted = value => value === null || typeof value !== 'object' ? value :
         Array.isArray(value) ? value.map(sorted) :
@@ -174,7 +173,6 @@ try {
       const digest = value => crypto.createHash('sha256').update(JSON.stringify(sorted(value))).digest('hex');
       let journal = null;
       const control = globalThis.isolatedRootTest = {inputs: [], lost: true, hold: false, release: null};
-      DriveAuth.prototype.status = async () => fixtures.driveStatus;
       DriveStore.prototype.isolatedRootOperations = () => ({
         value: sorted(journal), digest: journal ? digest(journal) : null,
       });

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import test from 'node:test';
-import {DriveAuth, DRIVE_SCOPE} from '../host/drive-auth.mjs';
+import {DriveAuth, DRIVE_SCOPE} from './fixtures/detached-drive-auth.mjs';
 import {IsolatedBackupHost} from '../host/isolated-backup-host.mjs';
 import {
   ISOLATED_BACKUP_REQUEST_BYTES, ISOLATED_BACKUP_RESPONSE_BYTES,

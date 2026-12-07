@@ -12,11 +12,13 @@ import time
 import unittest
 from unittest.mock import patch
 
-script = Path(__file__).resolve().parents[2] / 'host/drive_store.py'
-sys.path.insert(0, str(script.parent))
+repo = Path(__file__).resolve().parents[2]
+script = repo / 'tests/fixtures/detached_drive_store.py'
+sys.path.insert(0, str(repo / 'host'))
+import drive_store as receipt_store
 from wired_observer import Refusal
 
-spec = importlib.util.spec_from_file_location('drive_store', script)
+spec = importlib.util.spec_from_file_location('detached_drive_store', script)
 store = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(store)
 
@@ -61,6 +63,29 @@ def tablet_binding(entry):
 
 
 class Custody(unittest.TestCase):
+    def test_receipt_command_accepts_fresh_profiles_without_reading_desktop_grants(self):
+        root = self.parent / 'fresh'
+        for operation in ('read-client', 'read-grant', 'save', 'disconnect'):
+            with self.assertRaises(ValueError):
+                receipt_store.operate(self.root, {'operation': operation})
+        self.assertFalse(root.exists())
+        self.assertEqual(receipt_store.operate(root, {'operation': 'read-tablet-drive-operations'}),
+                         {'value': None, 'digest': None})
+        self.assertFalse(root.exists())
+        self.assertTrue(receipt_store.operate(root, {
+            'operation': 'save-tablet-drive-operations',
+            'expected_digest': None,
+            'value': {'version': 1, 'originals': [tablet_original()], 'bindings': []},
+        })['committed'])
+        isolated = self.parent / 'fresh-isolated'
+        self.assertTrue(receipt_store.operate(isolated, {
+            'operation': 'append-isolated-root-operation', 'expected_digest': None, 'record': original(),
+        })['committed'])
+        self.assertEqual({entry.name for entry in root.iterdir()},
+                         {'tablet-drive-operations.json', '.tablet-drive-operations.lock'})
+        self.assertEqual({entry.name for entry in isolated.iterdir()},
+                         {'isolated-root-operations.json', '.isolated-root-operations.lock'})
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix='manager-drive-custody-')
         self.parent = Path(self.temporary.name).resolve()
@@ -327,7 +352,7 @@ class Custody(unittest.TestCase):
         next_request = {'operation': 'append-isolated-root-operation',
                         'record': original(2), 'expected_digest': first['digest']}
         holder = subprocess.Popen([sys.executable, '-I', '-B', '-c', code,
-                                   str(script.parent), str(self.root), str(ready), json.dumps(next_request)],
+                                   str(repo / 'host'), str(self.root), str(ready), json.dumps(next_request)],
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             deadline = time.monotonic() + 4

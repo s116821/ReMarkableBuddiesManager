@@ -11,7 +11,9 @@ from unittest.mock import Mock, patch
 
 
 def helper(name):
-    path = Path(__file__).resolve().parents[2] / 'host' / (name + '.py')
+    root = Path(__file__).resolve().parents[2]
+    directory = root / 'tests/fixtures' if name == 'drive-read-guard' else root / 'host'
+    path = directory / (name + '.py')
     spec = importlib.util.spec_from_file_location(name.replace('-', '_'), path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

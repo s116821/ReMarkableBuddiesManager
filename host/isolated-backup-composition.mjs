@@ -1,5 +1,4 @@
 import path from 'node:path';
-import {DriveAuth} from './drive-auth.mjs';
 import {DriveStore} from './drive-store.mjs';
 import {IsolatedBackupDownload} from './isolated-backup-download.mjs';
 import {createIsolatedBackupDrive} from './isolated-backup-drive.mjs';
@@ -32,9 +31,8 @@ export function createQualifiedBackupReadFactory(acceptNamespace, createDrive = 
 // Trusted host composition. Product entry points leave the read and stage
 // inputs absent until the applicable installed and namespace qualification.
 export function createIsolatedBackupComposition({hostRoot, store = new DriveStore(),
-  backupReadFactory = null, stagingParent = null, excludedRoots = [], tabletOwnsProvider = false}) {
-  const driveAuth = new DriveAuth({store, backupReadFactory, tabletOwnsProvider});
-  const coordinator = !tabletOwnsProvider && backupReadFactory && stagingParent ? new IsolatedBackupDownload({
+  driveAuth, stagingParent = null, excludedRoots = []}) {
+  const coordinator = driveAuth && stagingParent ? new IsolatedBackupDownload({
     staging: new IsolatedBackupStaging({python: store.python, parent: stagingParent,
       excludedRoots: [store.root, ...excludedRoots]}),
     verifier: new IsolatedBackupVerifier({resourceRoot: path.join(hostRoot, 'buddy-oracle'), python: store.python}),
@@ -75,7 +73,7 @@ export function createIsolatedBackupComposition({hostRoot, store = new DriveStor
   };
 
   return Object.freeze({
-    tabletOwnsProvider,
+    store,
     driveAuth,
     isolatedBackup,
     downloadSelection,
@@ -103,7 +101,7 @@ export function createIsolatedBackupComposition({hostRoot, store = new DriveStor
       if (!closing) {
         const completion = Promise.withResolvers();
         closing = completion.promise;
-        Promise.allSettled([isolatedBackup.dispose(), driveAuth.dispose(), coordinator?.dispose()])
+        Promise.allSettled([isolatedBackup.dispose(), driveAuth?.dispose(), coordinator?.dispose()])
           .then(results => {
             const failed = results.find(result => result.status === 'rejected');
             if (failed) completion.reject(failed.reason);

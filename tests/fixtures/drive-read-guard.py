@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).parent))
-from drive_store import checked_root, credential_read, digest, identity, require
+from detached_drive_store import checked_root, credential_read, digest, identity, require
 
 
 def check(root, root_identity, expected):

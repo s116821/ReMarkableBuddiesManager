@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { OAuth2Client } from 'google-auth-library';
-import { DriveStore } from './drive-store.mjs';
+import { DriveStore } from './detached-drive-store.mjs';
 
 export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
 export const GOOGLE_ENDPOINTS = Object.freeze({ authorization: 'https://accounts.google.com/o/oauth2/v2/auth',

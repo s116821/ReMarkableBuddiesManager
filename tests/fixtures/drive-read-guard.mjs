@@ -17,11 +17,11 @@ export class DriveReadGuard {
   #reply = '';
   #shutdown;
 
-  static async open({python, root, clientDigest, grantDigest, signal, timeoutMs = TIMEOUT}) {
+  static async open({python, root, clientDigest, grantDigest, signal, timeoutMs = TIMEOUT, helper = script}) {
     if (!trustedPath(python) || !trustedPath(root) || typeof clientDigest !== 'string' ||
         typeof grantDigest !== 'string' || !DIGEST.test(clientDigest) || !DIGEST.test(grantDigest) ||
         !(signal instanceof AbortSignal) || signal.aborted) throw refused();
-    const guard = new DriveReadGuard(python, root, signal);
+    const guard = new DriveReadGuard(python, helper, root, signal);
     try {
       await guard.#send(JSON.stringify([clientDigest, grantDigest]) + '\n', timeoutMs);
       if (guard.signal.aborted) throw refused();
@@ -32,9 +32,9 @@ export class DriveReadGuard {
     }
   }
 
-  constructor(python, root, signal) {
+  constructor(python, helper, root, signal) {
     this.#lifetime = signal;
-    this.#child = spawn(python, ['-I', '-B', script, root], {
+    this.#child = spawn(python, ['-I', '-B', helper, root], {
       windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
       env: {PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, PYTHONIOENCODING: 'utf-8'},
     });

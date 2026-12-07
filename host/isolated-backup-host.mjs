@@ -199,7 +199,7 @@ export class IsolatedBackupHost {
   }
 
   async #inspect(attempt) {
-    const opened = this.#driveAuth.openBackupRead(attempt.controller.signal);
+    const opened = this.#driveAuth?.openBackupRead(attempt.controller.signal) ?? {status: 'unavailable'};
     if (opened.status !== 'qualified') return reply(opened.status, attempt.id);
     const {binding, signal: authority} = opened;
     const reader = new IsolatedBackupReader({binding});

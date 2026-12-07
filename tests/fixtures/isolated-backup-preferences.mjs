@@ -4,7 +4,7 @@ import path from 'node:path';
 import {createIsolatedBackupComposition} from '../../host/isolated-backup-composition.mjs';
 import {IsolatedBackupStaging} from '../../host/isolated-backup-staging.mjs';
 import {IsolatedBackupVerifier} from '../../host/isolated-backup-verifier.mjs';
-import {DRIVE_SCOPE} from '../../host/drive-auth.mjs';
+import {DriveAuth, DRIVE_SCOPE} from './detached-drive-auth.mjs';
 import {artifact, hostFixture, identity} from './portable-configuration.mjs';
 import {restoreFixture, restoreReport} from './ordinary-restore.mjs';
 import {report as savedModeReport} from './saved-mode.mjs';
@@ -93,7 +93,7 @@ export async function backupPreferencesFixture(directory, {beforeRelease, format
     owner.prototype[name] = method;
     return [owner, name, original];
   });
-  const composition = createIsolatedBackupComposition({hostRoot: directory, store, stagingParent: path.dirname(stageRoot),
+  const configuration = {hostRoot: directory, store, stagingParent: path.dirname(stageRoot),
     backupReadFactory: () => ({
       list: ({kind}) => json({files: [kind === 'root' ? root : marker], incompleteSearch: false}),
       readMetadata: ({kind}) => json(kind === 'root' ? root : marker),
@@ -102,7 +102,8 @@ export async function backupPreferencesFixture(directory, {beforeRelease, format
       readObjectMetadata: ({id}) => json(objects.find(object => object.id === id)),
       async *streamObject({id}) { yield Buffer.from(id === objects[0].id ? data : prefs); },
     }),
-  });
+  };
+  const composition = createIsolatedBackupComposition({...configuration, driveAuth: new DriveAuth(configuration)});
   composition.driveAuth.oauth = () => ({setCredentials() {}, refreshAccessToken() { assert.fail('Unexpected refresh'); }});
   composition.driveAuth.account = async () => ({account: grant.account, tokens: grant.tokens});
   const ordinary = restoreFixture({report(selector, body, state) {

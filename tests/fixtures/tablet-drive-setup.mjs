@@ -4,7 +4,7 @@ import {isDeepStrictEqual} from 'node:util';
 import {TabletDriveSetupHost} from '../../host/tablet-drive-setup.mjs';
 import {MaintenanceIO} from '../../host/maintenance-io.mjs';
 import {tablet} from './owned-report.mjs';
-import {DRIVE_SCOPE} from '../../host/drive-auth.mjs';
+import {DRIVE_SCOPE} from './detached-drive-auth.mjs';
 import {unavailableDrive} from '../../host/drive-protocol.mjs';
 
 export const hash = value => createHash('sha256').update(value).digest('hex');

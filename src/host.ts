@@ -58,8 +58,6 @@ import type { DownloadAdapter } from './manager-downloads';
 import type { RuntimeAdapter, RuntimeResult } from './runtime-identity';
 import type { PersonalizationRequest } from '../host/personalization.mjs';
 import type { PersonalizationAdapter, PersonalizationResult } from './personalization';
-import type { DriveAdapter } from './drive-auth';
-import { parseDriveState, parseDriveBegin, unavailableDrive } from '../host/drive-protocol.mjs';
 import type { InspectionAdapter, InspectionResult } from './owned-data';
 import type { ObservationAdapter, ObservationResult } from './observation';
 function isLoopbackHelper() {
@@ -173,7 +171,6 @@ export interface ManagerHost extends ObservationAdapter, InspectionAdapter {
   readonly inspectSavedMode?: SavedModeAdapter['inspectSavedMode'];
   readonly memoryQuery?: MemoryAdapter['memoryQuery'];
   readonly downloads?: DownloadAdapter;
-  readonly driveAuth?: DriveAdapter;
   readonly tabletDriveSetup?: TabletDriveSetupAdapter;
   readonly inspectRuntime?: RuntimeAdapter['inspectRuntime'];
   readonly personalization?: PersonalizationAdapter['personalization'];
@@ -190,19 +187,6 @@ async function helper(action: 'observe' | 'cancel' | 'inspect-owned' | 'inspect-
     return await response.json() as ObservationResult;
   } catch { return { contract_version: 1, status: 'unconfigured', observation: null }; }
 }
-async function driveHelper(action: string, authorizationId?: string) {
-  if (!isLoopbackHelper()) throw new Error('Drive helper unavailable');
-  const response = await postHelper('/manager-drive', action === 'revoke' ? { action, authorizationId } : { action }, 60000);
-  if (!response.ok) throw new Error('Drive helper unavailable');
-  const value: unknown = await response.json(); return action === 'begin' ? parseDriveBegin(value) : parseDriveState(value);
-}
-const browserDrive: DriveAdapter = {
-  status: () => driveHelper('status') as ReturnType<DriveAdapter['status']>, begin: () => driveHelper('begin') as ReturnType<DriveAdapter['begin']>,
-  check: () => driveHelper('check') as ReturnType<DriveAdapter['check']>, cancel: () => driveHelper('cancel') as ReturnType<DriveAdapter['cancel']>,
-  disconnect: () => driveHelper('disconnect') as ReturnType<DriveAdapter['disconnect']>, revoke: id => driveHelper('revoke', id) as ReturnType<DriveAdapter['revoke']>,
-};
-export const unsupportedDrive: DriveAdapter = { status: async () => unavailableDrive(), begin: async () => ({ state: unavailableDrive(), authorizationUrl: null }),
-  check: async () => unavailableDrive(), cancel: async () => unavailableDrive(), disconnect: async () => unavailableDrive(), revoke: async () => unavailableDrive() };
 export function currentHost(): ManagerHost {
   return window.managerHost ?? Object.freeze({
     canRequestWiredRead: isLoopbackHelper(),
@@ -213,7 +197,7 @@ export function currentHost(): ManagerHost {
       return parseTabletDriveSetupResult(await read(request), request);
     },
     downloads: {request: legacyBridge<import('../host/manager-download-protocol.mjs').DownloadRequest, unknown>(
-      '/manager-download', 'Download host', 2048, {timeout: 10000, helperFailure: true, responseLabel: 'Download', gate: 'Download host unavailable'})}, driveAuth: browserDrive, contract_version: 1 as const, kind: 'browser' as const, transport: 'not-configured' as const,
+      '/manager-download', 'Download host', 2048, {timeout: 10000, helperFailure: true, responseLabel: 'Download', gate: 'Download host unavailable'})}, contract_version: 1 as const, kind: 'browser' as const, transport: 'not-configured' as const,
     sharedPreferences: async (request: SharedPreferenceRequest | null) => {
       if (!isLoopbackHelper()) throw Error('Shared preferences helper unavailable');
       const pending = postHelper('/manager-shared-preferences', request);
