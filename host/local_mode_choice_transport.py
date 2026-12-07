@@ -7,6 +7,7 @@ import re
 import sys
 import threading
 import time
+from urllib.parse import parse_qsl, urlsplit
 import wired_observer as shared
 
 MAX_REQUEST = 24576
@@ -20,6 +21,19 @@ DRIVE = 'drive-credential'
 REQUEST_BUDGET_MS = {'inspect': 12000, 'choose': 12000, PROVISION: 45000, DRIVE: 12000}
 DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata'
 DRIVE_REFUSALS = ('invalid-input', 'unsupported', 'busy', 'conflict', 'unavailable')
+DRIVE_CONSENT_FIELDS = {
+    'begin-consent': 'operation expected_mode redirect_port',
+    'finish-consent': 'operation state code',
+    'cancel-consent': 'operation',
+    'check-connection': '',
+}
+DRIVE_CONSENT_EVIDENCE = {
+    'begin-consent': 'consent-required', 'finish-consent': 'verified',
+    'cancel-consent': 'cancelled', 'check-connection': 'observed',
+}
+BACKUP_STATES = ('disabled', 'discovering', 'pending', 'current', 'recovery-required',
+                 'authorization-required', 'retry-later', 'unsupported-or-corrupt', 'joining',
+                 'committed-not-applied', 'incomplete-media')
 DRIVE_EVIDENCE = {'inspect': ('observed',), 'apply': ('verified',),
                   'readback': ('desired-state-observed', 'original-state-observed')}
 
@@ -162,7 +176,22 @@ def drive_credential_digest(change):
 def drive_request(body):
     value = parse(body, MAX_DRIVE_INPUT)
     action = value.get('action') if isinstance(value, dict) else None
-    if action == 'inspect':
+    if isinstance(action, str) and action in DRIVE_CONSENT_FIELDS:
+        exact(value, 'action control_version ' + DRIVE_CONSENT_FIELDS[action])
+        if 'expected_mode' in value:
+            drive_token(value['expected_mode'])
+        if 'operation' in value:
+            drive_check(uuid(value['operation']))
+        if action == 'begin-consent':
+            port = value['redirect_port']
+            drive_check(type(port) is int and 1024 <= port <= 65535)
+        if action == 'finish-consent':
+            code = value['code']
+            drive_check(digest(value['state']) and isinstance(code, str)
+                        and re.fullmatch(r'[!-~]{1,4096}', code))
+        expected = {'action': action, 'operation': value.get('operation'),
+                    'expected_mode': value.get('expected_mode'), 'redirect_port': value.get('redirect_port')}
+    elif action == 'inspect':
         exact(value, 'action control_version expected_mode')
         drive_token(value['expected_mode'])
         expected = {'action': action, 'operation': None, 'expected_mode': value['expected_mode']}
@@ -193,7 +222,92 @@ def drive_request(body):
     return expected
 
 
+def drive_consent_url(raw, port):
+    drive_check(isinstance(raw, str) and len(raw) <= 4096)
+    url = urlsplit(raw)
+    drive_check((url.scheme, url.netloc, url.path, url.fragment)
+                == ('https', 'accounts.google.com', '/o/oauth2/v2/auth', ''))
+    values = parse_qsl(url.query, strict_parsing=True, max_num_fields=9)
+    query = dict(values)
+    drive_check(len(values) == len(query) == 9
+                and re.fullmatch(r'[A-Za-z0-9_-]+[.]apps[.]googleusercontent[.]com', query.get('client_id', ''))
+                and query.get('redirect_uri') == f'http://127.0.0.1:{port}/oauth/callback'
+                and query.get('scope') == DRIVE_SCOPE and query.get('response_type') == 'code'
+                and query.get('access_type') == 'offline' and query.get('prompt') == 'consent'
+                and digest(query.get('state')) and query.get('code_challenge_method') == 'S256'
+                and re.fullmatch(r'[A-Za-z0-9_-]{43}', query.get('code_challenge', '')))
+
+
+def drive_connection(connection, current, provider_verified):
+    exact(connection, 'account_verified account_label backup')
+    label = connection['account_label']
+    drive_check(connection['account_verified'] is provider_verified and current['slot']['kind'] == 'present'
+                and (provider_verified or label is None)
+                and (label is None or isinstance(label, str) and 0 < len(label.encode('utf-8')) <= 320
+                     and label.strip() and not re.search(r'[\x00-\x1f\x7f-\x9f]', label)))
+    backup = connection['backup']
+    exact(backup, 'mode last_reported_status last_reported_at_unix_seconds last_reported_age_seconds latest_verified')
+    status = backup['last_reported_status']
+    latest = backup['latest_verified']
+    drive_check(backup['mode'] == current['mode']['kind'] and (status is None or status in BACKUP_STATES))
+    reported_at, age = backup['last_reported_at_unix_seconds'], backup['last_reported_age_seconds']
+    if status is None:
+        drive_check(reported_at is None and age is None and latest is None)
+    else:
+        drive_check(type(reported_at) is int and 0 <= reported_at <= 8640000000000
+                    and (age is None or type(age) is int and 0 <= age < 2**53))
+    if backup['mode'] == 'local-only':
+        drive_check(status is None)
+    if latest is not None:
+        exact(latest, 'marker_sha256 complete_media verified_at_unix_seconds')
+        timestamp = latest['verified_at_unix_seconds']
+        drive_check(digest(latest['marker_sha256']) and type(latest['complete_media']) is bool
+                    and type(timestamp) is int and 0 < timestamp < 2**53)
+
+
+def drive_consent_report(report, expected):
+    outcome = report.get('outcome') if isinstance(report, dict) else None
+    fields = 'report_version action operation outcome current disk_readback_verified'
+    if outcome == 'consent-required':
+        fields += ' consent'
+    if outcome in ('verified', 'observed'):
+        fields += ' connection'
+    exact(report, fields)
+    drive_check(type(report['report_version']) is int and report['report_version'] == 1)
+    action, operation, current = report['action'], report['operation'], report['current']
+    verified = report['disk_readback_verified']
+    if action is None:
+        drive_check(operation is None and outcome in ('invalid-input', 'unsupported')
+                    and current is None and verified is False)
+        return
+    drive_check(action == expected['action'] and operation == expected['operation'])
+    if (outcome in DRIVE_REFUSALS
+            or action == 'begin-consent' and outcome == 'recovery-required'
+            or action in ('finish-consent', 'check-connection')
+            and outcome in ('authorization-required', 'outcome-unknown')
+            or action == 'cancel-consent' and outcome == 'no-pending-consent'):
+        drive_check(current is None and verified is False)
+        return
+    drive_check(verified is True and (outcome == DRIVE_CONSENT_EVIDENCE[action]
+                or action == 'check-connection' and outcome == 'not-connected'))
+    drive_original(current)
+    if expected['expected_mode'] is not None:
+        drive_check(current['mode_token'] == expected['expected_mode'])
+    if outcome == 'not-connected':
+        drive_check(current['slot']['kind'] == 'absent')
+    if outcome == 'consent-required':
+        consent = report['consent']
+        exact(consent, 'authorization_url expires_at_unix_seconds')
+        expires = consent['expires_at_unix_seconds']
+        drive_check(type(expires) is int and 0 < expires < 2**53)
+        drive_consent_url(consent['authorization_url'], expected['redirect_port'])
+    if outcome in ('verified', 'observed'):
+        drive_connection(report['connection'], current, outcome == 'verified')
+
+
 def drive_report(report, expected):
+    if expected['action'] in DRIVE_CONSENT_FIELDS:
+        return drive_consent_report(report, expected)
     exact(report, 'report_version action operation outcome current disk_readback_verified')
     drive_check(type(report['report_version']) is int and report['report_version'] == 1)
     action, outcome, current = report['action'], report['outcome'], report['current']
@@ -336,7 +450,8 @@ def execute(transport, v, deadline=None):
             drive_report(report, expected)
         else:
             report_shape(report, selector)
-    status = 'reported' if report is not None else 'unsupported' if code in (2, 126, 127) else 'unavailable'
+    unsupported_codes = (2,) if drive and expected['action'] == 'check-connection' else (2, 126, 127)
+    status = 'reported' if report is not None else 'unsupported' if code in unsupported_codes else 'unavailable'
     remaining()
     if shared.inspect(transport) != before:
         raise shared.Refusal('cable-lost')

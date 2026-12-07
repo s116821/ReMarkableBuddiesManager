@@ -11,7 +11,32 @@ started tablet operations. A supported tablet can also review removal of its
 saved Drive credential. Removal leaves backups in Drive and does not revoke
 provider access.
 
-New sign-in, provider status, and cloud backup browsing require corresponding
-tablet operations. Manager leaves any earlier desktop grant files and cloud
+Cloud backup browsing requires a separate tablet operation and remains unavailable here. Manager leaves any earlier desktop grant files and cloud
 data untouched. The presence of a saved credential or a saved backup mode
 alone does not establish that Google Drive is reachable.
+
+## Connect a supported tablet
+
+After **Read tablet state**, use **Backup setup** to save Local-only if
+the tablet has no saved storage mode. Then select **Connect this tablet…**
+and complete Google consent in the browser. Buddy on the tablet opens the authorized grant
+and reports the account it verified. Use **Check tablet’s Drive connection**
+to see whether the tablet has saved credentials and when it last recorded a
+backup status. This read works while supported Buddy installations are
+running. It does not check Google, refresh the credentials, or start a backup.
+Only a verified consent result identifies the account. Consent itself still
+requires access under the tablet’s ordinary storage maintenance rules.
+
+An installed Buddy build needs the tablet-owned Drive consent operation and
+its distribution’s Google registration. If consent is unavailable on the
+selected tablet, use its supported release or keep using ordinary local
+archives. The previous Manager grant is unrelated to this setup.
+
+The tablet decides whether an isolated backup can reconnect. If it kept the
+original backup identity when the grant was removed, reconnecting with the
+same Google account keeps that backup collection. Older profiles that lack
+this tablet record show recovery required before opening Google sign-in.
+
+If the consent response is lost after it reaches the tablet, use the explicit
+connection check before starting another attempt. The check reports the
+tablet’s current state and cannot confirm the history of the earlier attempt.

@@ -1,12 +1,14 @@
-import {readTabletFor, showPanel} from './fixtures/navigation.mjs';
+import {disconnectFor, readTabletFor, showPanel} from './fixtures/navigation.mjs';
 import { chromium, _electron as electron, expect } from '@playwright/test';
-import { mkdtemp, rm, mkdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import assert from 'node:assert/strict';
 import { startHelper } from '../host/browser-helper.mjs';
 import { unavailableDrive } from '../host/drive-protocol.mjs';
 import {tabletDriveHostFixture} from './fixtures/tablet-drive-hosts.mjs';
+import {connectedDriveFixture} from './fixtures/tablet-drive-connected.mjs';
+import {createIsolatedBackupComposition} from '../host/isolated-backup-composition.mjs';
 const root = await mkdtemp(path.join(os.tmpdir(), 'manager-drive-ui-'));
 await mkdir('test-results', { recursive: true });
 const state = status => ({ ...unavailableDrive(), status, error: null });
@@ -248,6 +250,47 @@ function captureTabletDriveReplies(server) {
   };
 }
 
+async function verifyConnectedDrive(page, peer, desktop = false) {
+  await showPanel(page, 'drive');
+  await expect(page.getByTestId('drive-status')).toHaveText('Reconnect your tablet to check its Google Drive connection.');
+  const connect = page.getByRole('button', {name: 'Connect this tablet…', exact: true});
+  const check = page.getByRole('button', {name: 'Check tablet’s Drive connection', exact: true});
+  const status = page.getByTestId('tablet-drive-status');
+  await expect(connect).toHaveCount(0);
+  await expect(check).toHaveCount(0);
+  await readTabletFor(page, 'drive');
+
+  await check.click();
+  await expect(status).toHaveText('The tablet has saved Google Drive credentials. Provider connection was not checked.');
+  await expect(page.getByText('Synthetic tablet account', {exact: true})).toHaveCount(0);
+  await expect(page.getByText('Backup status recorded at', {exact: true})).toBeVisible();
+  await expect(page.getByText('Last verified backup recorded by the tablet', {exact: true})).toBeVisible();
+  const consent = page.getByRole('link', {name: 'Continue tablet sign-in with Google'});
+  await peer.removeGrant(false);
+  await connect.click();
+  await expect(status).toHaveText('The saved backup identity is unavailable. Reconnecting requires its original backup setup.');
+  await expect(consent).toHaveCount(0);
+  assert.deepEqual(await peer.actions(), ['check-connection', 'begin-consent']);
+
+  await disconnectFor(page, 'drive');
+  await peer.removeGrant(true);
+  await readTabletFor(page, 'drive');
+  await connect.click();
+  await expect(status).toContainText('Finish signing in with Google');
+  if (desktop) await expect(consent).toHaveCount(0);
+  else await expect(consent).toHaveAttribute('href', /^https:\/\/accounts\.google\.com\/o\/oauth2\/v2\/auth\?/);
+  assert.equal(await peer.callback(true), 400);
+  assert.equal(await peer.callback(), 200);
+  await expect(status).toHaveText('The tablet verified its Google Drive account.');
+  await expect(page.getByText('Synthetic tablet account', {exact: true})).toBeVisible();
+  assert.deepEqual(await peer.actions(), ['check-connection', 'begin-consent', 'begin-consent', 'finish-consent']);
+  await peer.verifyReconnected();
+  await disconnectFor(page, 'drive');
+  await expect(page.getByTestId('drive-status')).toContainText('Reconnect your tablet');
+  await expect(page.getByText('Synthetic tablet account', {exact: true})).toHaveCount(0);
+  console.log(`${desktop ? 'Electron' : 'Browser'}: tablet recovery required without consent, verified reconnect keeps the collection, and desktop bindings stay unchanged`);
+}
+
 let value = state('disconnected');
 let previousClientError = null;
 const browserTablet = tabletDriveHostFixture();
@@ -284,6 +327,19 @@ try {
     await verifyTabletDrive(page, {...browserTablet, replies: capture.replies}, 'browser');
   } finally { capture.detach(); }
 } finally { await browser.close(); await helper.close(); }
+const connectedPeer = connectedDriveFixture({isolated: true, fullLegacyBindings: true});
+const connectedHelper = await startHelper({root: path.resolve('dist/manager/browser'), observer: connectedPeer.observer,
+  backupComposition: createIsolatedBackupComposition({hostRoot: path.resolve('host'), store: connectedPeer.store, tabletOwnsProvider: true})});
+try {
+  const realBrowser = await chromium.launch();
+  try {
+    const context = await realBrowser.newContext();
+    await isolate(context, connectedHelper.origin);
+    const page = await context.newPage();
+    await page.goto(connectedHelper.origin + '/preview/');
+    await verifyConnectedDrive(page, {...connectedPeer, actions: () => connectedPeer.actions});
+  } finally { await realBrowser.close(); }
+} finally { await connectedHelper.close(); }
 const packaged = process.argv.includes('--packaged');
 const executablePath = packaged ? path.resolve(`out/packages/ReMarkableBuddiesManager-${process.platform}-x64/${process.platform === 'win32' ? 'ReMarkableBuddiesManager.exe' : 'ReMarkableBuddiesManager'}`) : undefined;
 const shellEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('MANAGER_')));
@@ -299,93 +355,30 @@ try {
   assert.equal(blocked.state.error, 'tablet-provider-required');
   assert.equal(blocked.authorizationUrl, null);
   assert.equal(await page.evaluate(() => window.managerHost.driveAuth.revoke('wrong').then(() => 'accepted', () => 'refused')), 'refused');
-  // The actual preview host refused a detached grant above. Response substitution below
-  // is an explicit renderer/preload/IPC fixture, not OAuth or Windows filesystem evidence.
-  await app.evaluate(({ ipcMain }) => {
-    globalThis.driveFixture = { contract_version: 1, status: 'disconnected', account: null, authorizationId: null, checkedAt: null, error: null, backupReady: false };
-    for (const action of ['status', 'begin', 'cancel', 'check', 'disconnect', 'revoke']) ipcMain.removeHandler(`manager:drive:${action}`);
-    ipcMain.handle('manager:drive:status', () => globalThis.driveFixture);
-    ipcMain.handle('manager:drive:begin', () => {
-      const start = ['disconnected', 'cancelled'].includes(globalThis.driveFixture.status);
-      if (start) {
-        globalThis.previousClientError = globalThis.driveFixture.error;
-        globalThis.driveFixture = { ...globalThis.driveFixture, status: 'connecting', error: null };
-      }
-      return { state: globalThis.driveFixture, authorizationUrl: start ? 'https://accounts.google.com/o/oauth2/v2/auth?state=synthetic' : null };
-    });
-    for (const action of ['cancel', 'disconnect']) {
-      ipcMain.handle(`manager:drive:${action}`, () => globalThis.driveFixture = {
-        contract_version: 1, status: action === 'cancel' ? 'cancelled' : 'disconnected',
-        account: null, authorizationId: null, checkedAt: null, backupReady: false,
-        error: action === 'cancel' ? globalThis.previousClientError ?? null : null,
-      });
-    }
-    ipcMain.handle('manager:drive:revoke', (_event, id) => { if (id !== '1'.repeat(64)) throw new Error('fixture confirmation refused'); return globalThis.driveFixture = { ...globalThis.driveFixture, status: 'revocation-unconfirmed', authorizationId: null, error: 'revocation-unconfirmed' }; });
-    ipcMain.handle('manager:drive:check', () => globalThis.driveFixture);
-  });
-  const host = packaged ? 'desktop-packaged-IPC' : 'desktop-IPC';
-  await page.reload(); await verify(page, value => app.evaluate((_electron, value) => { globalThis.driveFixture = value; }, value), host, async () => {
-    // Match the existing desktop evidence path: capture a hidden native window
-    // with Electron's supported stayAwake API, not Chromium's full-page capture.
-    const png = await app.evaluate(async ({ BrowserWindow }) => {
-      const image = await BrowserWindow.getAllWindows()[0].webContents.capturePage(undefined, { stayHidden: true, stayAwake: true });
-      if (image.isEmpty()) throw new Error('Drive desktop capture is empty');
-      return image.toPNG().toString('base64');
-    });
-    await writeFile(`test-results/drive-${host}.png`, Buffer.from(png, 'base64'));
-  });
-  // Keep the actual IPC handler and preload. Substitute only provider,
-  // protected storage and wired peers below the handler.
-  await app.evaluate(({ app, ipcMain }, fixturePath) => {
+  await app.evaluate(({app}, fixturePath) => {
     const require = process.mainModule.require.bind(process.mainModule);
     const path = require('node:path');
-    const hostRoot = app.isPackaged ? path.join(process.resourcesPath, 'host') : path.join(app.getAppPath(), 'host');
-    const {DriveAuth} = require(path.join(hostRoot, 'drive-auth.mjs'));
-    const {DriveStore} = require(path.join(hostRoot, 'drive-store.mjs'));
-    const {WiredObserver} = require(path.join(hostRoot, 'observer.mjs'));
-    const peers = require(fixturePath).tabletDriveHostFixture();
-    globalThis.tabletDriveFixture = peers;
-    for (const name of ['snapshot', 'beginTabletAuthorization', 'tabletAuthorizationStatus',
-      'takeTabletAuthorization', 'ownsAuthorizationUrl', 'cancel']) {
-      DriveAuth.prototype[name] = function (...args) {
-        const value = peers.auth[name](...args);
-        this.generation = peers.auth.generation;
-        return value;
-      };
-    }
+    const host = path.join(app.isPackaged ? process.resourcesPath : app.getAppPath(), 'host');
+    const {DriveStore} = require(path.join(host, 'drive-store.mjs'));
+    const {WiredObserver} = require(path.join(host, 'observer.mjs'));
+    const peer = require(fixturePath).connectedDriveFixture({isolated: true, fullLegacyBindings: true});
+    globalThis.connectedTabletDriveFixture = peer;
     for (const name of ['tabletDriveOperations', 'saveTabletDriveOperations']) {
-      DriveStore.prototype[name] = (...args) => peers.store[name](...args);
-    }
-    for (const name of ['isolatedRootOperations', 'appendIsolatedRootOperation']) {
-      DriveStore.prototype[name] = (...args) => peers.rootStore[name](...args);
+      DriveStore.prototype[name] = (...args) => peer.store[name](...args);
     }
     WiredObserver.prototype.observe = async function () {
-      const result = await peers.observer.observe();
+      const result = await peer.observer.observe();
       this.lastObservation = result.observation;
       return result;
     };
-    WiredObserver.prototype.run = (...args) => peers.observer.run(...args);
-    WiredObserver.prototype.cancel = () => peers.observer.cancel();
-    const channel = 'manager:tabletDriveSetup';
-    const invoke = ipcMain._invokeHandlers.get(channel);
-    if (typeof invoke !== 'function') throw Error('Tablet Drive IPC handler missing');
-    ipcMain.removeHandler(channel);
-    ipcMain.handle(channel, async (...args) => {
-      const value = await invoke(...args);
-      peers.replies.push(value);
-      return value;
-    });
-  }, path.resolve('tests/fixtures/tablet-drive-hosts.mjs'));
-  await app.evaluate((_electron, v) => { globalThis.driveFixture = v; }, connected());
+    WiredObserver.prototype.run = (...args) => peer.observer.run(...args);
+    WiredObserver.prototype.cancel = () => peer.observer.cancel();
+  }, path.resolve('tests/fixtures/tablet-drive-connected.mjs'));
   await page.reload();
-  await verifyTabletDrive(page, {
-    completeConsent: () => app.evaluate(() => globalThis.tabletDriveFixture.completeConsent()),
-    holdBegin: () => app.evaluate(() => globalThis.tabletDriveFixture.holdBegin()),
-    releaseBegin: () => app.evaluate(() => globalThis.tabletDriveFixture.releaseBegin()),
-    releaseApply: () => app.evaluate(() => globalThis.tabletDriveFixture.releaseApply()),
-    loseNextChoice: () => app.evaluate(() => globalThis.tabletDriveFixture.loseNextChoice()),
-    changeBinding: binding => app.evaluate((_electron, value) => globalThis.tabletDriveFixture.changeBinding(value), binding),
-    snapshot: () => app.evaluate(() => globalThis.tabletDriveFixture.snapshot()),
-    replies: () => app.evaluate(() => globalThis.tabletDriveFixture.replies)
-  }, host);
-} finally { await app.close(); await rm(root, { recursive: true, force: true }); }
+  await verifyConnectedDrive(page, {
+    callback: wrong => app.evaluate((_electron, wrong) => globalThis.connectedTabletDriveFixture.callback(wrong), wrong),
+    actions: () => app.evaluate(() => globalThis.connectedTabletDriveFixture.actions),
+    removeGrant: retained => app.evaluate((_electron, retained) => globalThis.connectedTabletDriveFixture.removeGrant(retained), retained),
+    verifyReconnected: () => app.evaluate(() => globalThis.connectedTabletDriveFixture.verifyReconnected()),
+  }, true);
+} finally { await app.close(); await rm(root, {recursive: true, force: true}); }
