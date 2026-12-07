@@ -248,7 +248,12 @@ export class OrdinaryRestoreHost{
  }
  async #prepare(q){const sample=this.observer.lastObservation;if(!same(sample,q))return this.#fallback(q);if(this.#records.size>=8)return this.#fallback(q,'capacity');const s=this.#prepareState(q,sample);
   try{return await this.#owned(s,q,async a=>{try{
-    const report=await this.#readPrepare(a);
+    let report=await this.#readPrepare(a);
+    if(s.family.version===2&&report.status==='unsupported'){
+     // Only a validated, read-only refusal may try the replacement Prepare.
+     s.family=restoreFamily('replacement');
+     report=await this.#readPrepare(a);
+    }
     if(s.packet)return this.#ready(s,report);
     this.#drop(s);return this.#value(['unsupported','busy'].includes(report.status)?report.status:'unavailable',s,{report,reference:null});
    }catch(e){if(this.#editor===s)this.#drop(s);return this.#fallback(q,this.#current(a)?e instanceof RestoreUnsupported?'unsupported':'unavailable':'invalidated');}});}catch{this.#wipe(s);return this.#fallback(q,'invalidated');}

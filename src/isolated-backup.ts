@@ -29,7 +29,7 @@ const labels: Record<IsolatedBackupStatus, string> = {
   selected: 'Backup revision selected. Download and restore are separate steps.',
   unqualified: 'Cloud backup browsing is unavailable with this tablet’s current Drive setup.',
   'authorization-required': 'Buddy needs valid Google Drive authorization. Check the tablet’s Google Drive connection.',
-  'mode-required': 'Set up isolated backup on this tablet to browse its cloud backups.',
+  'mode-required': 'Cloud browsing checks an isolated backup set up on this tablet. A new tablet cannot browse a previous tablet’s backup yet.',
   'tablet-busy': 'Buddy storage is in use. Try again after tablet maintenance is available.',
   unavailable: 'Could not check cloud backups. Check your Drive connection and try again.',
   invalid: 'Manager could not verify the backup information.',
