@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {createServer} from 'node:http';
 import {test} from 'node:test';
-import {createIsolatedBackupDrive} from '../host/isolated-backup-drive.mjs';
+import {createIsolatedBackupDrive} from './fixtures/detached-backup-drive.mjs';
 
 const TOKEN = 'synthetic-token';
 const SHA = 'a'.repeat(64);

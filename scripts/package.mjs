@@ -1,3 +1,4 @@
+import { basename } from 'node:path';
 import { packager } from '@electron/packager';
 import { readFileSync, writeFileSync, mkdirSync, cpSync, rmSync } from 'node:fs';
 
@@ -12,7 +13,7 @@ writeFileSync('out/staging/package.json', JSON.stringify({ name: 'remarkable-bud
 cpSync('LICENSE', 'out/staging/LICENSE');
 rmSync('out/host', { recursive: true, force: true });
 cpSync('host', 'out/host', { recursive: true, filter: file =>
-  !file.includes('__pycache__') && !file.endsWith('.pyc') && file !== 'host/google-drive-client-id' });
+  !file.includes('__pycache__') && !file.endsWith('.pyc') && basename(file) !== 'google-drive-client-id' });
 // Fixed verifier and selected pure identity helper; no obsolete release engine resources.
 rmSync('out/scripts', { recursive: true, force: true });
 mkdirSync('out/scripts', { recursive: true });

@@ -121,8 +121,7 @@ try {
     assert.equal(await page.evaluate(() => window.managerHost.memoryQuery({}, {}).then(() => 'accepted', () => 'refused')), 'refused');
     assert.equal(await page.evaluate(() => window.managerHost.inspectSavedMode({ path: '/unapproved' }).then(() => 'accepted', () => 'refused')), 'refused');
     assert.equal(await page.evaluate(() => window.managerHost.inspectSavedMode({}, {}).then(() => 'accepted', () => 'refused')), 'refused');
-    assert.deepEqual(await page.evaluate(() => Object.keys(window.managerHost.driveAuth).sort()), ['begin', 'cancel', 'check', 'disconnect', 'revoke', 'status']);
-    assert.equal(await page.evaluate(() => window.managerHost.driveAuth.revoke({ path: '/unapproved' }).then(() => 'accepted', () => 'refused')), 'refused');
+    assert.equal(await page.evaluate(() => Object.hasOwn(window.managerHost, 'driveAuth')), false);
   } finally { await app.close(); }
 }
 await rm(root, { recursive: true });
