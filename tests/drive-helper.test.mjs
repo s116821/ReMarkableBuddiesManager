@@ -19,3 +19,24 @@ test('real helper Drive API retains origin/cookie/fixed-action/canonical-body an
   assert.deepEqual(called, [{ action: 'status', value: undefined }, { action: 'revoke', value: '1'.repeat(64) }]);
   assert.equal((await request('x'.repeat(193))).status, 413);
 });
+
+test('default browser helper admits no standalone provider work', async t => {
+  const helper = await startHelper({root: path.resolve('dist/manager/browser')});
+  t.after(() => helper.close());
+  const response = await fetch(helper.origin + '/preview/');
+  const cookie = response.headers.get('set-cookie').split(';')[0];
+  await response.body.cancel();
+  const request = async action => {
+    const response = await fetch(helper.origin + '/manager-drive', {method: 'POST',
+      headers: {Origin: helper.origin, 'Content-Type': 'application/json', Cookie: cookie},
+      body: JSON.stringify({action}),
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  assert.equal((await request('status')).error, 'tablet-provider-required');
+  const refused = await request('begin');
+  assert.equal(refused.state.error, 'tablet-provider-required');
+  assert.equal(refused.authorizationUrl, null);
+  assert.equal((await request('check')).error, 'tablet-provider-required');
+});

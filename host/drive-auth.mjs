@@ -40,13 +40,14 @@ const publicState = (status, account = null, checkedAt = null, error = null) => 
 
 export class DriveAuth {
   #readFactory;
+  #tabletOwnsProvider;
   #freshRead = null;
   #disposed = false;
   #guardClosures = new Set();
   #disposal;
   #tabletGrant = null;
   #tabletPhase = 'none';
-  constructor({ store = new DriveStore(), endpoints = GOOGLE_ENDPOINTS, ttlMs = 300000, requestMs = 15000, backupReadFactory = null } = {}) {
+  constructor({ store = new DriveStore(), endpoints = GOOGLE_ENDPOINTS, ttlMs = 300000, requestMs = 15000, backupReadFactory = null, tabletOwnsProvider = false } = {}) {
     require(Object.keys(endpoints).sort().join() === endpointKeys, 'configuration-unavailable');
     // Constructor-only trusted test seam. Product callers never receive endpoints/client/path arguments.
     if (endpoints !== GOOGLE_ENDPOINTS) {
@@ -57,13 +58,16 @@ export class DriveAuth {
     this.generation = 0; this.flow = null; this.work = null; this.state = publicState('unconfigured'); this.freshDigest = null;
     require(backupReadFactory === null || typeof backupReadFactory === 'function', 'configuration-unavailable');
     this.#readFactory = backupReadFactory;
+    this.#tabletOwnsProvider = tabletOwnsProvider;
   }
   snapshot() {
+    require(!this.#tabletOwnsProvider, 'tablet-provider-required');
     const clientRecord = this.store.client(); const config = registration(clientRecord);
     if (!config) return { config: null, clientRecord, grantRecord: { value: null, digest: null }, saved: null };
     const grantRecord = this.store.grant(); return { config, clientRecord, grantRecord, saved: grant(grantRecord, config) };
   }
   status() {
+    if (this.#tabletOwnsProvider) return this.#providerUnavailable();
     if (this.flow || this.work || ['cancelled', 'expired', 'denied', 'authorization-failed', 'revocation-unconfirmed'].includes(this.state.status)) return this.state;
     try {
       const snapshot = this.snapshot(); const { config, saved, grantRecord } = snapshot;
@@ -117,6 +121,7 @@ export class DriveAuth {
   // Host-only. The factory is trusted composition, and can decline namespace
   // qualification for the exact protected registration and grant it receives.
   openBackupRead(signal) {
+    if (this.#tabletOwnsProvider) return {status: 'unavailable'};
     if (this.#disposed || signal.aborted) return { status: 'invalidated' };
     if (!this.#readFactory) return { status: 'unqualified' };
     const original = this.#freshRead, snapshot = this.#readSnapshot(original);
@@ -233,6 +238,7 @@ export class DriveAuth {
     this.flow = null;
   }
   cancel() {
+    if (this.#tabletOwnsProvider) return this.#providerUnavailable();
     const tablet = Boolean(this.#tabletGrant || this.flow?.purpose === 'tablet');
     const pending = Boolean(this.flow || this.work || tablet);
     this.stop(); if (tablet) this.#tabletPhase = 'cancelled';
@@ -240,6 +246,7 @@ export class DriveAuth {
   }
   ownsAuthorizationUrl(url) { return Boolean(this.flow && this.flow.url === url); }
   oauth(config, redirectUri, signal) {
+    require(!this.#tabletOwnsProvider, 'tablet-provider-required');
     const client = new OAuth2Client({ clientId: config.clientId, clientSecret: config.clientSecret ?? undefined, redirectUri,
       useAuthRequestParameters: false, endpoints: { oauth2AuthBaseUrl: this.endpoints.authorization, oauth2TokenUrl: this.endpoints.token,
         oauth2RevokeUrl: this.endpoints.revoke, tokenInfoUrl: this.endpoints.tokenInfo } });
@@ -256,7 +263,9 @@ export class DriveAuth {
   begin() { return this.#begin('host'); }
   // Host-only until the verified tablet workflow supplies its public composition.
   beginTabletAuthorization() { return this.#begin('tablet'); }
+  #providerUnavailable() { return publicState('unavailable', null, null, 'tablet-provider-required'); }
   async #begin(purpose) {
+    if (this.#tabletOwnsProvider) return {state: this.#providerUnavailable(), authorizationUrl: null};
     this.stop(); const generation = this.generation;
     try {
       const baseline = this.snapshot(); require(!this.#disposed && baseline.config, 'configuration-unavailable');
@@ -390,6 +399,7 @@ export class DriveAuth {
     return credential;
   }
   async check() {
+    if (this.#tabletOwnsProvider) return this.#providerUnavailable();
     this.stop(); const generation = this.generation; let baseline;
     let failure = 'authorization-required';
     try {
@@ -429,12 +439,14 @@ export class DriveAuth {
     return this.state;
   }
   disconnect() {
+    if (this.#tabletOwnsProvider) return this.#providerUnavailable();
     this.stop(); this.freshDigest = null;
     try { const s = this.snapshot(); require(s.config, 'configuration-unavailable'); this.store.disconnect(s.clientRecord.digest, s.grantRecord.digest); this.state = publicState('disconnected'); }
     catch { this.state = publicState('unavailable', null, null, 'storage-unavailable'); }
     return this.state;
   }
   async revoke(authorizationId) {
+    if (this.#tabletOwnsProvider) return this.#providerUnavailable();
     const expected = this.authorization; this.authorization = null;
     this.stop(); const generation = this.generation; let s;
     try {

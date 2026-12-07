@@ -61,7 +61,7 @@ async function verify(page, publish, host, capture = () => page.screenshot({ pat
   page.once('dialog', dialog => dialog.dismiss()); await page.getByRole('button', { name: 'Remove Google access…', exact: true }).click(); assert.equal(await status.textContent(), 'Google Drive connected');
   page.once('dialog', dialog => dialog.accept()); await page.getByRole('button', { name: 'Remove Google access…', exact: true }).click(); await status.filter({ hasText: 'removal could not be confirmed' }).waitFor();
   await page.getByRole('button', { name: 'Disconnect this Manager', exact: true }).click(); await status.filter({ hasText: 'Not signed in' }).waitFor();
-  await publish({ ...connected(), access_token: 'SYNTHETIC_PRIVATE_SENTINEL' }); await sign.click(); await status.filter({ hasText: 'connection unavailable' }).waitFor();
+  await publish({ ...connected(), access_token: 'SYNTHETIC_PRIVATE_SENTINEL' }); await sign.click(); await status.filter({ hasText: 'Reconnect your tablet' }).waitFor();
   assert.equal(await page.getByText('SYNTHETIC_PRIVATE_SENTINEL').count(), 0);
   assert.equal(await page.evaluate(() => typeof window.require), 'undefined'); assert.equal(await page.evaluate(() => typeof window.process), 'undefined');
   console.log(`${host}: actual sandbox/shared UI with explicit synthetic auth-state responses; no live Google proof`);
@@ -212,9 +212,14 @@ const app = await electron.launch({ executablePath, args: [...(packaged ? [] : [
 try {
   const page = await app.firstWindow(); await page.waitForLoadState('domcontentloaded'); await isolate(app.context());
   await app.evaluate(async ({ app, BrowserWindow }) => { await BrowserWindow.getAllWindows()[0].loadFile(`${app.getAppPath()}/dist/manager/browser/index.html`); });
-  await showPanel(page,'drive');await page.getByTestId('drive-status').filter({ hasText: 'Google Drive setup required' }).waitFor();
+  await showPanel(page, 'drive');
+  await expect(page.getByTestId('drive-status')).toHaveText('Reconnect your tablet to check its Google Drive connection.');
+  await expect(page.getByRole('button', {name: 'Sign in to Google Drive', exact: true})).toHaveCount(0);
+  const blocked = await page.evaluate(() => window.managerHost.driveAuth.begin());
+  assert.equal(blocked.state.error, 'tablet-provider-required');
+  assert.equal(blocked.authorizationUrl, null);
   assert.equal(await page.evaluate(() => window.managerHost.driveAuth.revoke('wrong').then(() => 'accepted', () => 'refused')), 'refused');
-  // Actual packaged module/custody missing-config refusal above; response substitution below
+  // The actual preview host refused a detached grant above. Response substitution below
   // is an explicit renderer/preload/IPC fixture, not OAuth or Windows filesystem evidence.
   await app.evaluate(({ ipcMain }) => {
     globalThis.driveFixture = { contract_version: 1, status: 'disconnected', account: null, authorizationId: null, checkedAt: null, error: null, backupReady: false };

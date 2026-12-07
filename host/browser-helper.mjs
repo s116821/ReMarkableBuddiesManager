@@ -76,7 +76,7 @@ import {parseManagementRequest,parseManagementResult} from './conversation-manag
 // The host starts this helper explicitly; it serves the built UI on one loopback origin.
 export async function startHelper({ root, observer = new WiredObserver(), driveAuth, downloads = new ManagerDownloads(),
   isolatedRootStore, backupComposition, backupRestoreDestination, capacitiesFactory = options => new CapacitiesConsent(options) }) {
-  driveAuth = backupComposition?.driveAuth ?? driveAuth ?? new DriveAuth();
+  driveAuth = backupComposition?.driveAuth ?? driveAuth ?? new DriveAuth({tabletOwnsProvider: true});
   const isolatedBackup = backupComposition?.isolatedBackup ?? new IsolatedBackupHost({driveAuth});
   let backupDocument = Symbol();
   const io=new MaintenanceIO();let tabletDrive,sharedPreferences,portable,notebook,storageInitialization,firstConfiguration,ownedV3,localMode,isolatedRoot,product,basic,model,archive,research,memorySettings,credential,modelCredential,sourceCache,cacheCleanup,conversations,management,restore,notebookRestore,selected,handwriting;

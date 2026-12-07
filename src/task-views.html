@@ -594,7 +594,15 @@
 @if (app.isView('backup', 'account')) {
 <section class="ui-panel my-6" aria-labelledby="drive-title">
     <h2 id="drive-title">Google Drive</h2>
-    <p class="text-sm text-muted">Sign in on this computer, even without a tablet connected.</p>
+    @if (app.drive().status === 'unavailable') {
+      <p class="text-sm text-muted">Buddy connects to Google Drive from your tablet.</p>
+      @if (app.connection().status === 'observed') {
+        <p class="mt-3 font-semibold" role="status" data-testid="drive-status">Google Drive connection status is unavailable for this tablet.</p>
+      } @else {
+        <p class="mt-3 font-semibold" role="status" data-testid="drive-status">Reconnect your tablet to check its Google Drive connection.</p>
+        <button type="button" class="text-link" (click)="app.navigate('tablet')">Open Tablet →</button>
+      }
+    } @else {
     <p class="mt-3 font-semibold" role="status" data-testid="drive-status">{{ app.driveLabels[app.drive().status] }}</p>
     @if (app.drive().account; as account) { <p class="break-words" data-testid="drive-account">{{ account.label }}</p> }
     @if (app.drive().checkedAt) { <p class="text-xs text-muted">Last checked: {{ app.drive().checkedAt }}</p> }
@@ -612,10 +620,10 @@
     </div>
     @if (app.driveConsent(); as url) { <a class="ui-button ui-button-primary mt-4 inline-block" [href]="url" target="_blank" rel="noopener noreferrer">Continue sign-in with Google</a> }
     <p class="mt-4 text-sm text-muted">Signing in does not change tablet settings or back up data. Use Cloud backups to inspect supported existing backups; replacement-device restore is not supported.</p>
-    @if (app.host.tabletDriveSetup) {
+    }
+    @if (app.host.tabletDriveSetup && (app.drive().status !== 'unavailable' || app.connection().status === 'observed')) {
       <div class="mt-6 border-t pt-5" data-testid="tablet-drive-setup">
         <h3>Tablet connection</h3>
-        <p class="text-sm text-muted">Save a separate Google connection on your wired tablet. Buddy can then use it while this Manager is closed.</p>
         <p class="my-3" role="status" data-testid="tablet-drive-status">{{ app.tabletDrive().status }}</p>
         @if (app.drive().account) {
           <div class="flex flex-wrap gap-3">
@@ -629,7 +637,7 @@
             <div class="my-4 rounded border p-4">
               <p>{{ setup.intent === 'remove' ? 'Remove the Google connection from the connected tablet. Existing backups will remain in Drive.' : 'Save this Google connection on the connected tablet.' }}</p>
               @if (setup.account) { <p class="font-semibold break-words">{{ setup.account.label }}</p> }
-              <p class="text-sm text-muted">This does not change your backup mode or the Manager’s Google connection.</p>
+              <p class="text-sm text-muted">This does not change your backup mode.</p>
               <button class="ui-button ui-button-primary mt-3" type="button" (click)="app.confirmTabletDrive()" [disabled]="!app.canSetupTabletDrive()">{{ setup.intent === 'remove' ? 'Remove tablet connection' : 'Save tablet connection' }}</button>
             </div>
           }
@@ -1049,8 +1057,14 @@
 @if (app.isView('backup','cloud')) {
 <section class="ui-panel" aria-labelledby="cloud-backups-title">
   <h2 id="cloud-backups-title">Cloud backups</h2>
-  <p>Choose a backup revision from Google Drive to download and verify.</p>
-  @if (app.host.isolatedBackup) {
+  @if (app.drive().status === 'unavailable') {
+    @if (app.connection().status === 'observed') {
+      <p>Cloud backup browsing requires a supported Drive operation on this tablet.</p>
+    } @else {
+      <p>Reconnect your tablet to check for cloud backups.</p>
+    }
+  } @else if (app.host.isolatedBackup) {
+      <p>Choose a backup revision from Google Drive to download and verify.</p>
       <div class="mt-5">
 
         <div class="my-3 flex flex-wrap gap-3">

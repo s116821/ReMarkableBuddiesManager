@@ -10,8 +10,8 @@ export const destinations = [
     {id: 'conversations', label: 'Conversations'}, {id: 'memory', label: 'Memory'},
     {id: 'handwriting', label: 'Handwriting'}, {id: 'storage', label: 'Storage'},
   ]},
-  {id: 'backup', label: 'Backup & sync', description: 'Your Google account, saved data mode and portable archives.', items: [
-    {id: 'account', label: 'Google account'}, {id: 'mode', label: 'Data mode'}, {id: 'setup', label: 'Backup setup'}, {id: 'cloud', label: 'Cloud backups'}, {id: 'archives', label: 'Export & restore'},
+  {id: 'backup', label: 'Backup & sync', description: 'Google Drive connection, saved data mode and portable archives.', items: [
+    {id: 'account', label: 'Google Drive'}, {id: 'mode', label: 'Data mode'}, {id: 'setup', label: 'Backup setup'}, {id: 'cloud', label: 'Cloud backups'}, {id: 'archives', label: 'Export & restore'},
   ]},
   {id: 'troubleshooting', label: 'Troubleshooting', description: 'Inspect saved settings and technical details when you need them.', items: [
     {id: 'configuration', label: 'Configuration report'}, {id: 'diagnostics', label: 'Diagnostic settings'}, {id: 'runtime', label: 'Buddy version'},
