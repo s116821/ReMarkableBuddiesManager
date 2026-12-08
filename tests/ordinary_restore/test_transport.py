@@ -8,6 +8,7 @@ import socket
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -17,7 +18,8 @@ sys.path.insert(0,str(root/'tests/wired'))
 import ordinary_restore_transport as q
 import isolated_stage_transport as s
 import wired_observer as o
-from test_observer import Peer, Files
+from test_observer import (BUDDY_LAUNCHER_QUERY, LauncherPeer, Files,
+                           RESIDENT_BUDDY, STANDALONE_BUDDY, command_sessions, launcher_observation)
 import paramiko
 from cryptography.hazmat.primitives.asymmetric import ed25519
 from cryptography.hazmat.primitives import serialization
@@ -26,6 +28,15 @@ BOOT='11111111-1111-1111-1111-111111111111'
 BASELINE={'generation':1}
 IDENTITY=hashlib.sha256(json.dumps(BASELINE,sort_keys=True).encode()).hexdigest()
 VERSIONS = {'': 1, 'notebook': 2, 'replacement': 3}
+
+
+def restore_command(selector, executable=STANDALONE_BUDDY):
+    return f'{q.COMMAND_PREFIX} {executable} --restore-operation {selector} --restore-input -'
+
+
+def stage_command(selector, executable=STANDALONE_BUDDY):
+    return f'{s.COMMAND_PREFIX} {executable} --archive-operation {selector} --archive-input -'
+
 COMMANDS = [action + ('-' + family if family else '')
             for family in VERSIONS for action in ('prepare', 'apply', 'status')]
 def request(selector):
@@ -64,7 +75,7 @@ def report(selector):
     return (json.dumps(v,separators=(',',':'))+'\n').encode()
 class Transport(unittest.TestCase):
     def channel(self,raw,code=0):
-        c=Mock();c.recv_ready.side_effect=[True,False,False];c.recv.return_value=raw;c.recv_stderr_ready.return_value=False;c.exit_status_ready.return_value=True;c.recv_exit_status.return_value=code;t=Mock();t.open_session.return_value=c;return t,c
+        c=Mock();c.recv_ready.side_effect=[True,False,False];c.recv.return_value=raw;c.recv_stderr_ready.return_value=False;c.exit_status_ready.return_value=True;c.recv_exit_status.return_value=code;t=Mock();command_sessions(t,c);return t,c
     def test_closed_original_input_and_caps(self):
         for selector in COMMANDS:
             value=request(selector);raw=json.dumps(value).encode();self.assertEqual(q.request(raw),value);self.assertEqual(q.request(raw+b' '*(24576-len(raw))),value)
@@ -101,17 +112,17 @@ class Transport(unittest.TestCase):
     def test_fixed_argv_exact_stdin_eof_bounds_and_identity(self):
         for selector in COMMANDS:
             value=request(selector);raw=report(selector);padded=raw[:-1]+b' '*(16384-len(raw))+b'\n';t,c=self.channel(padded)
-            with patch.object(q.shared,'inspect',return_value={'boot_id':BOOT}):result=q.execute(t,value)
+            with patch.object(q.shared,'inspect',return_value=launcher_observation(BOOT)):result=q.execute(t,value)
             self.assertEqual(base64.b64decode(result['_ordinary_restore_raw']['stdout_base64']),padded)
-            c.exec_command.assert_called_once_with(q.PREFIX+selector+' --restore-input -');c.sendall.assert_called_once_with(base64.b64decode(value['input_base64']));c.shutdown_write.assert_called_once();c.close.assert_called_once()
+            c.exec_command.assert_called_once_with(restore_command(selector));c.sendall.assert_called_once_with(base64.b64decode(value['input_base64']));c.shutdown_write.assert_called_once();c.close.assert_called_once()
         for raw in [report('prepare')+b'\n',b'\xff\n',b'{}\n{}\n',b'x'*16385,b'{"report_version":1,"report_version":2}\n']:
             t,c=self.channel(raw)
-            with patch.object(q.shared,'inspect',return_value={'boot_id':BOOT}):
+            with patch.object(q.shared,'inspect',return_value=launcher_observation(BOOT)):
                 try:self.assertIsNone(q.execute(t,request('prepare'))['_ordinary_restore_raw']['stdout_base64'])
                 except (ValueError,UnicodeError):pass
             c.close.assert_called_once()
         t,c=self.channel(report('prepare'))
-        with patch.object(q.shared,'inspect',side_effect=[{'boot_id':BOOT},{'boot_id':'changed'}]),self.assertRaises(o.Refusal):q.execute(t,request('prepare'))
+        with patch.object(q.shared,'inspect',side_effect=[launcher_observation(BOOT),{'boot_id':'changed'}]),self.assertRaises(o.Refusal):q.execute(t,request('prepare'))
         t=Mock()
         with patch.object(q.shared,'inspect',return_value={'boot_id':'changed'}),self.assertRaises(o.Refusal):q.execute(t,request('prepare'))
         t.open_session.assert_not_called()
@@ -120,18 +131,18 @@ class Transport(unittest.TestCase):
         with patch.object(q.time,'monotonic',return_value=2),self.assertRaises(o.Refusal):q.execute(t,request('prepare'),deadline=1)
         t.open_session.assert_not_called()
         t,c=self.channel(b'{"report_version":2}\n')
-        with patch.object(q.shared,'inspect',return_value={'boot_id':BOOT}):self.assertEqual(q.execute(t,request('prepare'))['_ordinary_restore_raw']['status'],'reported')
+        with patch.object(q.shared,'inspect',return_value=launcher_observation(BOOT)):self.assertEqual(q.execute(t,request('prepare'))['_ordinary_restore_raw']['status'],'reported')
 
-class ModePeer(Peer):
-    def __init__(self, selector, exit_status):
-        super().__init__()
+class ModePeer(LauncherPeer):
+    def __init__(self, selector, exit_status, executable=None):
+        super().__init__(executable)
         self.selector = selector
         self.exit_status = exit_status
         self.received = None
     def check_channel_exec_request(self,channel,command):
-        if command.decode()==o.COMMAND:return super().check_channel_exec_request(channel,command)
+        if command.decode() in (o.COMMAND, BUDDY_LAUNCHER_QUERY):return super().check_channel_exec_request(channel,command)
         self.commands.append(command.decode())
-        if command.decode()!=q.PREFIX+self.selector+' --restore-input -':return False
+        if command.decode()!=restore_command(self.selector, self.executable or STANDALONE_BUDDY):return False
         def send():
             self.received=bytearray()
             while part:=channel.recv(4096):self.received.extend(part)
@@ -144,7 +155,9 @@ class ModePeer(Peer):
                 channel.shutdown_write()
         threading.Thread(target=send,daemon=True).start();return True
 class Notice:
-    def recv(self,_):raise socket.timeout()
+    def recv(self,_):
+        time.sleep(.01)
+        raise socket.timeout()
     def close(self):pass
 def key(seed):
     p=ed25519.Ed25519PrivateKey.from_private_bytes(seed);b=p.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.OpenSSH,serialization.NoEncryption());return b,paramiko.Ed25519Key.from_private_key(io.StringIO(b.decode()))
@@ -157,7 +170,8 @@ class SSH(unittest.TestCase):
             identity_file.write_bytes(client_bytes)
             identity_file.chmod(0o600)
             client, server = socket.socketpair()
-            peer = ModePeer(selector, exit_status)
+            executable = RESIDENT_BUDDY if selector.endswith('-replacement') else None
+            peer = ModePeer(selector, exit_status, executable)
             transport = paramiko.Transport(server)
             transport.add_server_key(hostkey)
             transport.set_subsystem_handler('sftp', paramiko.SFTPServer, Files)
@@ -168,7 +182,8 @@ class SSH(unittest.TestCase):
                     {'host_key_sha256': o.fingerprint(hostkey), 'identity_file': str(identity_file)},
                     snapshot=lambda _: BASELINE, dial=lambda _: client, notices=Notice(),
                     expected_connection=IDENTITY, inspection=lambda t: q.execute(t, value))
-                self.assertEqual(peer.commands, [o.COMMAND, q.PREFIX + selector + ' --restore-input -', o.COMMAND])
+                self.assertEqual(peer.commands, [o.COMMAND, BUDDY_LAUNCHER_QUERY,
+                    restore_command(selector, executable or STANDALONE_BUDDY), o.COMMAND, BUDDY_LAUNCHER_QUERY])
                 self.assertEqual(peer.received, base64.b64decode(value['input_base64']))
                 self.assertNotIn('SYNTHETIC_PRIVATE_STDERR', json.dumps(observed))
                 return observed['_ordinary_restore_raw']
@@ -224,9 +239,9 @@ def producer_stage():
     return header, bytes(body), receipt
 
 
-class StagePeer(Peer):
+class StagePeer(LauncherPeer):
     def __init__(self, selector, receipt, mode):
-        super().__init__()
+        super().__init__(RESIDENT_BUDDY, after=STANDALONE_BUDDY if mode == 'launcher-drift' else None)
         self.selector, self.receipt, self.mode = selector, receipt, mode
         self.input = bytearray()
         self.held = []
@@ -234,6 +249,8 @@ class StagePeer(Peer):
         self.exit_status_sent = threading.Event()
 
     def check_channel_exec_request(self, channel, command):
+        if command.decode() == BUDDY_LAUNCHER_QUERY:
+            return super().check_channel_exec_request(channel, command)
         if command.decode() == o.COMMAND:
             if self.mode != 'drift' or not self.commands:
                 return super().check_channel_exec_request(channel, command)
@@ -247,7 +264,7 @@ class StagePeer(Peer):
             threading.Thread(target=changed, daemon=True).start()
             return True
         self.commands.append(command.decode())
-        if command.decode() != s.COMMANDS[self.selector]:
+        if command.decode() != stage_command(self.selector, self.executable or STANDALONE_BUDDY):
             return False
         self.held.append(channel)
 
@@ -331,11 +348,11 @@ class StageSSH(unittest.TestCase):
 
             try:
                 if mode not in ('complete', 'early-cleaned'):
-                    expected = o.Refusal if mode in ('drift', 'no-eof') else ValueError
+                    expected = o.Refusal if mode in ('drift', 'launcher-drift', 'no-eof') else ValueError
                     with self.assertRaises(expected) as failure:
                         observe()
                     self.assertEqual(dispatched, [selector])
-                    self.assertEqual(peer.commands[1], s.COMMANDS[selector])
+                    self.assertEqual(peer.commands[2], stage_command(selector, peer.executable or STANDALONE_BUDDY))
                     if mode == 'no-eof':
                         self.assertTrue(peer.read_eof)
                         self.assertTrue(peer.exit_status_sent.is_set())
@@ -343,7 +360,8 @@ class StageSSH(unittest.TestCase):
                     return
                 observed = observe()
                 self.assertEqual(dispatched, [selector])
-                self.assertEqual(peer.commands, [o.COMMAND, s.COMMANDS[selector], o.COMMAND])
+                self.assertEqual(peer.commands, [o.COMMAND, BUDDY_LAUNCHER_QUERY,
+                    stage_command(selector, peer.executable or STANDALONE_BUDDY), o.COMMAND, BUDDY_LAUNCHER_QUERY])
                 report = json.loads(base64.b64decode(observed['_stage_stdout']))
                 self.assertEqual(report['operation'], selector)
                 if selector == s.RECEIVE:
@@ -377,6 +395,6 @@ class StageSSH(unittest.TestCase):
         self.execute_stage(s.RECEIVE, 'early-cleaned')
 
     def test_authenticated_stage_terminal_and_original_observation_are_required(self):
-        for mode in ('no-exit', 'no-eof', 'nonzero', 'extra', 'oversize-diagnostics', 'drift'):
+        for mode in ('no-exit', 'no-eof', 'nonzero', 'extra', 'oversize-diagnostics', 'drift', 'launcher-drift'):
             with self.subTest(mode=mode):
                 self.execute_stage(s.RECEIVE, mode)

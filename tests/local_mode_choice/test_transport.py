@@ -12,10 +12,13 @@ from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'host'))
+sys.path.insert(0, str(ROOT / 'tests/wired'))
+from test_observer import BUDDY_LAUNCHER_QUERY, RESIDENT_BUDDY, STANDALONE_BUDDY, command_sessions, launcher_observation
 import local_mode_choice_transport as q
 import isolated_backup_transfer as transfer
 
 BOOT = '11111111-1111-4111-8111-111111111111'
+PREFIX = f'{q.COMMAND_PREFIX} {STANDALONE_BUDDY} --sync-mode-operation '
 ORIGINAL = {'operation': BOOT, 'expected': {'actor': BOOT, 'sha256': 'a'*64}, 'choice': {'kind': 'local-only'}}
 REQUEST = {'connection_id': 'b'*64, 'boot_id': BOOT, 'selector': 'inspect', 'input_base64': None, 'budget_ms': 12000}
 REPORT = {'report_version': 1, 'operation': 'inspect', 'status': 'unavailable', 'incomplete': True, 'activation_performed': False, 'data': None}
@@ -78,17 +81,84 @@ class Transport(unittest.TestCase):
         channel.exit_status_ready.return_value = True
         channel.recv_exit_status.return_value = code
         transport = Mock()
-        transport.open_session.return_value = channel
+        command_sessions(transport, channel)
         return transport, channel
+
+    def test_connected_backup_commands_bind_both_launcher_layouts_and_refuse_switches(self):
+        for executable in (STANDALONE_BUDDY, RESIDENT_BUDDY):
+            declared = executable if executable == RESIDENT_BUDDY else None
+            sample = launcher_observation(BOOT, declared)
+            for selector, payload in [
+                (q.DRIVE, {'control_version': 1, 'action': 'check-connection'}),
+                (q.BACKUP_READ, {'control_version': 1, 'operation': BOOT, 'action': 'discover',
+                                 'expected_mode': ORIGINAL['expected'], 'budget_ms': 5000, 'recovery': {}}),
+                (q.PROVISION, PROVISION_ORIGINAL),
+            ]:
+                with self.subTest(executable=executable, selector=selector):
+                    packet = dict(REQUEST, selector=selector,
+                                  input_base64=base64.b64encode(json.dumps(payload).encode()).decode())
+                    if selector == q.DRIVE:
+                        report = dict(drive_report('check-connection', 'not-connected', DRIVE_ORIGINAL), operation=None)
+                    elif selector == q.BACKUP_READ:
+                        source = {'reference': 'e' * 64, 'device': BOOT, 'backup': COLLECTION}
+                        receipt = {'action': 'discover', 'operation': BOOT, 'outcome': 'recovery-sources',
+                                   'sources': [source], 'next_cursor': None}
+                        report = dict(REPORT, operation=selector, status='ok', incomplete=False, isolated_backup_read=receipt)
+                    else:
+                        report = dict(REPORT, operation=selector)
+                    wire = json.dumps(report).encode() + b'\n'
+                    transport, channel = self.channel(wire)
+                    channel.eof_received, channel.closed = True, False
+                    first, last = command_sessions(transport, channel, declared)
+                    with patch.object(q.shared, 'inspect', return_value=dict(sample)):
+                        result = q.execute(transport, q.request(json.dumps(packet).encode()))
+                    self.assertEqual(base64.b64decode(result['_local_mode_raw']['stdout_base64']), wire)
+                    channel.exec_command.assert_called_once_with(
+                        f'{q.COMMAND_PREFIX} {executable} --sync-mode-operation {selector} --sync-mode-input -')
+                    first.exec_command.assert_called_once_with(BUDDY_LAUNCHER_QUERY)
+                    last.exec_command.assert_called_once_with(BUDDY_LAUNCHER_QUERY)
+
+        packet = drive_input(dict(DRIVE_INSPECT, action='check-connection'))
+        wire = json.dumps(dict(drive_report('check-connection', 'not-connected', DRIVE_ORIGINAL), operation=None)).encode() + b'\n'
+        sample = launcher_observation(BOOT, RESIDENT_BUDDY)
+        for executable, after in [('/unapproved/reader-buddy', None), (RESIDENT_BUDDY, STANDALONE_BUDDY)]:
+            transport, channel = self.channel(wire)
+            channel.eof_received, channel.closed = True, False
+            command_sessions(transport, channel, executable, after=after)
+            with patch.object(q.shared, 'inspect', return_value=dict(sample)), self.assertRaises(q.shared.Refusal):
+                q.execute(transport, q.request(json.dumps(packet).encode()))
+            self.assertEqual(channel.exec_command.call_count, int(after is not None))
+
+    def test_replacement_download_uses_resident_launcher_and_preserves_wire_bytes(self):
+        body = {'control_version': 1, 'operation': BOOT, 'action': 'download',
+                'expected_mode': ORIGINAL['expected'], 'revision': 'a' * 64, 'marker_sha256': 'd' * 64,
+                'recovery': {'source_reference': 'e' * 64}}
+        value = transfer.controls(json.dumps({'connection_id': REQUEST['connection_id'], 'boot_id': BOOT,
+                                              'budget_ms': 30000, 'body': body}).encode())
+        data = b'{"status":"streaming"}\n\x01\x02'
+        transport, channel = self.channel(data)
+        channel.send.side_effect = len
+        channel.eof_received, channel.closed = True, False
+        command_sessions(transport, channel, RESIDENT_BUDDY)
+        output = []
+        sample = launcher_observation(BOOT, RESIDENT_BUDDY)
+        with patch.object(q.shared, 'inspect', return_value=sample):
+            transfer.execute(transport, value, time.monotonic() + 30, output.append)
+        self.assertEqual(b''.join(output), data)
+        channel.exec_command.assert_called_once_with(
+            f'{q.COMMAND_PREFIX} {RESIDENT_BUDDY} --sync-mode-operation download-isolated-backup --sync-mode-input -')
+        sent = json.loads(channel.send.call_args.args[0])
+        self.assertGreater(sent.pop('budget_ms'), 0)
+        self.assertEqual(sent, body)
 
     def test_isolated_choice_keeps_fixed_command_and_exact_conditional_input(self):
         body = dict(ORIGINAL, choice={'kind': 'isolated-backup', 'binding_sha256': DRIVE_BINDING})
         packet = choose(body)
         v = q.request(json.dumps(packet).encode())
         transport, channel = self.channel(json.dumps(dict(REPORT, operation='choose')).encode() + b'\n')
-        with patch.object(q.shared, 'inspect', return_value={'boot_id': BOOT}):
+        with patch.object(q.shared, 'inspect', return_value=launcher_observation(BOOT)):
             q.execute(transport, v)
-        channel.exec_command.assert_called_once_with(q.PREFIX + 'choose --sync-mode-input -')
+        channel.exec_command.assert_called_once_with(PREFIX + 'choose --sync-mode-input -')
         channel.sendall.assert_called_once_with(base64.b64decode(packet['input_base64']))
         for invalid in ({'kind': 'isolated-backup'}, {'kind': 'isolated-backup', 'binding_sha256': 'wrong'},
                         {**body['choice'], 'credential': 'unexpected'}, {'kind': 'shared-group'}):
@@ -113,9 +183,9 @@ class Transport(unittest.TestCase):
         transport, channel = self.channel(raw)
         channel.eof_received = True
         channel.closed = False
-        with patch.object(q.shared, 'inspect', return_value={'boot_id': BOOT}):
+        with patch.object(q.shared, 'inspect', return_value=launcher_observation(BOOT)):
             result = q.execute(transport, v)
-        channel.exec_command.assert_called_once_with(q.PREFIX + 'read-isolated-backup --sync-mode-input -')
+        channel.exec_command.assert_called_once_with(PREFIX + 'read-isolated-backup --sync-mode-input -')
         channel.sendall.assert_called_once_with(body)
         self.assertEqual(base64.b64decode(result['_local_mode_raw']['stdout_base64']), raw)
 
@@ -124,7 +194,7 @@ class Transport(unittest.TestCase):
             with self.assertRaises(ValueError):
                 q.request(json.dumps(dict(packet, input_base64=base64.b64encode(bad).decode())).encode())
 
-        with patch.object(q.shared, 'inspect', return_value={'boot_id': BOOT}):
+        with patch.object(q.shared, 'inspect', return_value=launcher_observation(BOOT)):
             old, channel = self.channel(b'', code=2)
             channel.eof_received = True
             self.assertEqual(q.execute(old, v)['_local_mode_raw'], {'status': 'unsupported', 'stdout_base64': None})
@@ -159,9 +229,9 @@ class Transport(unittest.TestCase):
                 transport, channel = self.channel(raw)
                 channel.eof_received = True
                 channel.closed = False
-                with patch.object(q.shared, 'inspect', return_value={'boot_id': BOOT}):
+                with patch.object(q.shared, 'inspect', return_value=launcher_observation(BOOT)):
                     result = q.execute(transport, q.request(json.dumps(packet).encode()))
-                channel.exec_command.assert_called_once_with(q.PREFIX + 'read-isolated-backup --sync-mode-input -')
+                channel.exec_command.assert_called_once_with(PREFIX + 'read-isolated-backup --sync-mode-input -')
                 channel.sendall.assert_called_once_with(body)
                 self.assertEqual(base64.b64decode(result['_local_mode_raw']['stdout_base64']), raw)
                 with self.assertRaises(ValueError):
@@ -193,11 +263,11 @@ class Transport(unittest.TestCase):
         channel.eof_received = True
         channel.closed = False
         received = []
-        with patch.object(q.shared, 'inspect', return_value={'boot_id': BOOT}) as observed:
+        with patch.object(q.shared, 'inspect', return_value=launcher_observation(BOOT)) as observed:
             transfer.execute(transport, admitted, time.monotonic() + 30, received.append)
         self.assertEqual(observed.call_count, 2)
         self.assertEqual(b''.join(received), remote)
-        channel.exec_command.assert_called_once_with(q.PREFIX + 'download-isolated-backup --sync-mode-input -')
+        channel.exec_command.assert_called_once_with(PREFIX + 'download-isolated-backup --sync-mode-input -')
         sent = json.loads(channel.send.call_args.args[0])
         self.assertGreater(sent.pop('budget_ms'), 0)
         self.assertEqual(sent, body)
@@ -209,7 +279,7 @@ class Transport(unittest.TestCase):
             channel.send.side_effect = lambda data: len(data)
             channel.eof_received = eof
             channel.closed = not eof
-            with patch.object(q.shared, 'inspect', side_effect=[{'boot_id': BOOT},
+            with patch.object(q.shared, 'inspect', side_effect=[launcher_observation(BOOT),
                                                                {'boot_id': COLLECTION if change else BOOT}]):
                 with self.assertRaises((ValueError, q.shared.Refusal)):
                     transfer.execute(transport, admitted, time.monotonic() + 30, lambda _: None)
@@ -229,10 +299,10 @@ class Transport(unittest.TestCase):
         transport, channel = self.channel(reply)
         channel.eof_received = True
         channel.closed = False
-        with patch.object(q.shared, 'inspect', side_effect=[{'boot_id': BOOT}, {'boot_id': BOOT}]) as inspect:
+        with patch.object(q.shared, 'inspect', side_effect=[launcher_observation(BOOT), launcher_observation(BOOT)]) as inspect:
             result = q.execute(transport, v)
         self.assertEqual(inspect.call_count, 2)
-        channel.exec_command.assert_called_once_with(q.PREFIX + 'drive-credential --sync-mode-input -')
+        channel.exec_command.assert_called_once_with(PREFIX + 'drive-credential --sync-mode-input -')
         channel.sendall.assert_called_once_with(raw_request)
         channel.shutdown_write.assert_called_once()
         channel.close.assert_called_once()
@@ -277,10 +347,10 @@ class Transport(unittest.TestCase):
             reply = json.dumps(report).encode() + b'\n'
             transport, channel = self.channel(reply)
             channel.eof_received, channel.closed = True, False
-            with patch.object(q.shared, 'inspect', return_value={'boot_id': BOOT}) as observe:
+            with patch.object(q.shared, 'inspect', return_value=launcher_observation(BOOT)) as observe:
                 result = q.execute(transport, q.request(json.dumps(drive_input(raw)).encode()))
             self.assertEqual(observe.call_count, 2)
-            channel.exec_command.assert_called_once_with(q.PREFIX + 'drive-credential --sync-mode-input -')
+            channel.exec_command.assert_called_once_with(PREFIX + 'drive-credential --sync-mode-input -')
             channel.sendall.assert_called_once_with(raw)
             self.assertEqual(base64.b64decode(result['_local_mode_raw']['stdout_base64']), reply)
         with self.assertRaises(ValueError):
@@ -306,7 +376,7 @@ class Transport(unittest.TestCase):
             with self.subTest(code=code):
                 transport, channel = self.channel(b'', code=code)
                 channel.eof_received, channel.closed = True, False
-                with patch.object(q.shared, 'inspect', return_value={'boot_id': BOOT}):
+                with patch.object(q.shared, 'inspect', return_value=launcher_observation(BOOT)):
                     result = q.execute(transport, q.request(json.dumps(packet).encode()))
                 self.assertEqual(result['_local_mode_raw'], {'status': expected, 'stdout_base64': None})
 
@@ -316,7 +386,7 @@ class Transport(unittest.TestCase):
         reply = json.dumps(report).encode() + b'\n'
         transport, channel = self.channel(reply)
         channel.eof_received, channel.closed = True, False
-        with patch.object(q.shared, 'inspect', return_value={'boot_id': BOOT}):
+        with patch.object(q.shared, 'inspect', return_value=launcher_observation(BOOT)):
             received = q.execute(transport, q.request(json.dumps(drive_input(begin)).encode()))
         self.assertEqual(base64.b64decode(received['_local_mode_raw']['stdout_base64']), reply)
         expected = q.drive_request(json.dumps(begin).encode())
@@ -376,7 +446,7 @@ class Transport(unittest.TestCase):
         ]:
             transport, channel = self.channel(raw)
             channel.eof_received, channel.closed = eof, closed
-            with patch.object(q.shared, 'inspect', return_value={'boot_id': BOOT}):
+            with patch.object(q.shared, 'inspect', return_value=launcher_observation(BOOT)):
                 try:
                     result = q.execute(transport, v)
                 except ValueError as error:
@@ -387,7 +457,7 @@ class Transport(unittest.TestCase):
             channel.close.assert_called_once()
         transport, channel = self.channel(good)
         channel.eof_received, channel.closed = True, False
-        with patch.object(q.shared, 'inspect', side_effect=[{'boot_id': BOOT}, {'boot_id': COLLECTION}]):
+        with patch.object(q.shared, 'inspect', side_effect=[launcher_observation(BOOT), {'boot_id': COLLECTION}]):
             with self.assertRaises(q.shared.Refusal) as error:
                 q.execute(transport, v)
         self.assertEqual(error.exception.status, 'cable-lost')
@@ -425,10 +495,10 @@ class Transport(unittest.TestCase):
         original_bytes = b'  ' + json.dumps(PROVISION_ORIGINAL, indent=2).encode() + b'\n '
         report = json.dumps(dict(REPORT, operation=q.PROVISION)).encode() + b'\n'
         transport, channel = self.channel(report)
-        with patch.object(q.shared, 'inspect', side_effect=[{'boot_id': BOOT}, {'boot_id': BOOT}]) as inspect:
+        with patch.object(q.shared, 'inspect', side_effect=[launcher_observation(BOOT), launcher_observation(BOOT)]) as inspect:
             result = q.execute(transport, q.request(json.dumps(provision(original_bytes)).encode()))
         self.assertEqual(inspect.call_count, 2)
-        channel.exec_command.assert_called_once_with(q.PREFIX + q.PROVISION + ' --sync-mode-input -')
+        channel.exec_command.assert_called_once_with(PREFIX + q.PROVISION + ' --sync-mode-input -')
         channel.sendall.assert_called_once_with(original_bytes)
         channel.shutdown_write.assert_called_once()
         channel.close.assert_called_once()
@@ -446,7 +516,7 @@ class Transport(unittest.TestCase):
         def accelerated(delay, callback):
             self.assertAlmostEqual(delay, 35, delta=.2)
             return real_timer(.02, callback)
-        with (patch.object(q.shared, 'inspect', return_value={'boot_id': BOOT}),
+        with (patch.object(q.shared, 'inspect', return_value=launcher_observation(BOOT)),
               patch.object(q.threading, 'Timer', side_effect=accelerated)):
             with self.assertRaises(q.shared.Refusal) as error:
                 q.execute(transport, provision())
@@ -463,7 +533,7 @@ class Transport(unittest.TestCase):
         clock = [0]
         def advance(_):
             clock[0] = 8.01
-        with (patch.object(q.shared, 'inspect', return_value={'boot_id': BOOT}),
+        with (patch.object(q.shared, 'inspect', return_value=launcher_observation(BOOT)),
               patch.object(q.time, 'monotonic', side_effect=lambda: clock[0]),
               patch.object(q.time, 'sleep', side_effect=advance)):
             with self.assertRaises(q.shared.Refusal) as error:
@@ -474,7 +544,7 @@ class Transport(unittest.TestCase):
     def test_provision_keeps_post_send_failures_unacknowledged(self):
         valid = json.dumps(dict(REPORT, operation=q.PROVISION)).encode() + b'\n'
         transport, channel = self.channel(valid)
-        with patch.object(q.shared, 'inspect', side_effect=[{'boot_id': BOOT}, {'boot_id': 'changed'}]):
+        with patch.object(q.shared, 'inspect', side_effect=[launcher_observation(BOOT), {'boot_id': 'changed'}]):
             with self.assertRaises(q.shared.Refusal) as error:
                 q.execute(transport, provision())
         self.assertEqual(error.exception.status, 'cable-lost')
@@ -482,14 +552,14 @@ class Transport(unittest.TestCase):
         channel.close.assert_called_once()
         transport, channel = self.channel(valid)
         channel.shutdown_write.side_effect = OSError('synthetic EOF failure')
-        with patch.object(q.shared, 'inspect', return_value={'boot_id': BOOT}):
+        with patch.object(q.shared, 'inspect', return_value=launcher_observation(BOOT)):
             with self.assertRaises(OSError):
                 q.execute(transport, provision())
         channel.sendall.assert_called_once()
         channel.recv_exit_status.assert_not_called()
         for raw, code in [(valid[:-1], 0), (valid + valid, 0), (b'PRIVATE_CANARY', 1)]:
             transport, channel = self.channel(raw, code)
-            with patch.object(q.shared, 'inspect', return_value={'boot_id': BOOT}):
+            with patch.object(q.shared, 'inspect', return_value=launcher_observation(BOOT)):
                 result = q.execute(transport, provision())
             self.assertEqual(result['_local_mode_raw'], {'status': 'unavailable', 'stdout_base64': None})
             channel.sendall.assert_called_once()
@@ -514,9 +584,9 @@ class Transport(unittest.TestCase):
             report = dict(REPORT, operation=selector)
             transport, channel = self.channel(json.dumps(report).encode()+b'\n')
             v = REQUEST if selector == 'inspect' else choose()
-            with patch.object(q.shared, 'inspect', return_value={'boot_id': BOOT}):
+            with patch.object(q.shared, 'inspect', return_value=launcher_observation(BOOT)):
                 result = q.execute(transport, v)
-            channel.exec_command.assert_called_once_with(q.PREFIX+selector+(' --sync-mode-input -' if selector == 'choose' else ''))
+            channel.exec_command.assert_called_once_with(PREFIX+selector+(' --sync-mode-input -' if selector == 'choose' else ''))
             channel.shutdown_write.assert_called_once_with()
             if selector == 'choose':
                 channel.sendall.assert_called_once_with(base64.b64decode(v['input_base64']))
@@ -528,7 +598,7 @@ class Transport(unittest.TestCase):
     def test_post_write_failure_never_resends_original(self):
         transport, channel = self.channel()
         channel.sendall.side_effect = OSError('synthetic failure')
-        with patch.object(q.shared, 'inspect', return_value={'boot_id': BOOT}):
+        with patch.object(q.shared, 'inspect', return_value=launcher_observation(BOOT)):
             with self.assertRaises(OSError):
                 q.execute(transport, choose())
         channel.sendall.assert_called_once()
@@ -542,7 +612,7 @@ class Transport(unittest.TestCase):
                 q.execute(transport, REQUEST)
         transport.open_session.assert_not_called()
         transport, channel = self.channel()
-        with patch.object(q.shared, 'inspect', side_effect=[{'boot_id': BOOT}, {'boot_id': 'changed'}]):
+        with patch.object(q.shared, 'inspect', side_effect=[launcher_observation(BOOT), {'boot_id': 'changed'}]):
             with self.assertRaises(q.shared.Refusal):
                 q.execute(transport, REQUEST)
         channel.close.assert_called_once()
@@ -551,12 +621,12 @@ class Transport(unittest.TestCase):
         raw=json.dumps(REPORT).encode()
         padded=raw+b' '*(q.MAX_RESPONSE-len(raw)-1)+b'\n'
         transport, channel=self.channel(padded)
-        with patch.object(q.shared,'inspect',return_value={'boot_id':BOOT}):
+        with patch.object(q.shared,'inspect',return_value=launcher_observation(BOOT)):
             result=q.execute(transport,REQUEST)
         self.assertEqual(base64.b64decode(result['_local_mode_raw']['stdout_base64']),padded)
         for raw,code in [(b'x'*(q.MAX_RESPONSE+1),0),(b'{"status":1,"status":2}\n',0),(b'\xff\n',0),(b'{}',0),(b'{}\n{}\n',0),(b'PRIVATE_CANARY',1)]:
             transport,channel=self.channel(raw,code)
-            with patch.object(q.shared,'inspect',return_value={'boot_id':BOOT}):
+            with patch.object(q.shared,'inspect',return_value=launcher_observation(BOOT)):
                 try:
                     result=q.execute(transport,REQUEST)
                     self.assertIsNone(result['_local_mode_raw']['stdout_base64'])
@@ -574,7 +644,7 @@ class Transport(unittest.TestCase):
         transport,channel=self.channel()
         channel.recv_stderr_ready.return_value=True
         channel.recv_stderr.return_value=b'x'*8193
-        with patch.object(q.shared,'inspect',return_value={'boot_id':BOOT}):
+        with patch.object(q.shared,'inspect',return_value=launcher_observation(BOOT)):
             with self.assertRaises(ValueError):
                 q.execute(transport,REQUEST)
         channel.close.assert_called_once()

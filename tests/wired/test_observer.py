@@ -47,6 +47,71 @@ class Peer(paramiko.ServerInterface):
         return True
 
 
+BUDDY_LAUNCHER_QUERY = 'systemctl show --no-pager --property=ExecStart --value reader-buddy.service'
+STANDALONE_BUDDY = '/opt/bin/reader-buddy'
+RESIDENT_BUDDY = '/home/root/.local/lib/remarkable-buddies/reader-buddy'
+
+
+def launcher_observation(boot, executable=None):
+    return {'boot_id': boot, 'service': {'LoadState': 'loaded' if executable else 'not-found'}}
+
+
+def launcher_record(executable):
+    if executable is None:
+        return b''
+    return f'{{ path={executable} ; argv[]={executable} ; ignore_errors=no }}\n'.encode()
+
+
+def mock_launcher(executable):
+    channel = Mock()
+    value = launcher_record(executable)
+    if value:
+        channel.recv_ready.side_effect = [True, False, False]
+        channel.recv.return_value = value
+    else:
+        channel.recv_ready.return_value = False
+    channel.recv_stderr_ready.return_value = False
+    channel.exit_status_ready.return_value = True
+    channel.recv_exit_status.return_value = 0
+    return channel
+
+
+def command_sessions(transport, channel, executable=None, *, after=None):
+    first = mock_launcher(executable)
+    last = mock_launcher(executable if after is None else after)
+    transport.open_session.side_effect = [first, channel, last]
+    return first, last
+
+
+class LauncherPeer(Peer):
+    def __init__(self, executable=None, *, after=None):
+        super().__init__()
+        self.executable, self.after = executable, after
+        self.launcher_reads = 0
+
+    def check_channel_exec_request(self, channel, command):
+        name = command.decode()
+        if name not in (o.COMMAND, BUDDY_LAUNCHER_QUERY):
+            return super().check_channel_exec_request(channel, command)
+        self.commands.append(name)
+        if name == o.COMMAND:
+            state = 'not-found' if self.executable is None else 'loaded'
+            output = f'armv7l\nLoadState={state}\nActiveState=inactive\nSubState=dead\n'.encode()
+        else:
+            executable = self.after if self.launcher_reads and self.after is not None else self.executable
+            self.launcher_reads += 1
+            output = launcher_record(executable)
+
+        def send():
+            if output:
+                channel.sendall(output)
+            channel.send_exit_status(0)
+            channel.shutdown_write()
+
+        threading.Thread(target=send, daemon=True).start()
+        return True
+
+
 class InspectorPeer(Peer):
     def __init__(self, output, code=0):
         super().__init__()

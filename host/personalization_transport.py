@@ -100,6 +100,13 @@ def select_executable(transport, load_state, *, without_arguments=False, deadlin
     raise shared.Refusal('observation-unavailable')
 
 
+def confirm_executable(transport, before, executable, *, deadline=None):
+    # A valid report still belongs to the observed tablet and its original launcher.
+    after = shared.inspect(transport)
+    if after != before or select_executable(transport, after['service']['LoadState'], deadline=deadline) != executable:
+        raise shared.Refusal('cable-lost')
+
+
 def execute(transport, v, progress):
     before = shared.inspect(transport)
     if before['boot_id'] != v['boot_id']:

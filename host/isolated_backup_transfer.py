@@ -6,8 +6,9 @@ import threading
 import time
 
 import wired_observer as shared
+from personalization_transport import COMMAND_PREFIX, confirm_executable, select_executable
 from isolated_stage_transport import remaining, send
-from local_mode_choice_transport import PREFIX, backup_read_request, digest, exact, parse, uuid
+from local_mode_choice_transport import backup_read_request, digest, exact, parse, uuid
 
 SELECTOR = 'download-isolated-backup'
 MAX_BUDGET = 60000
@@ -36,6 +37,7 @@ def execute(transport, value, deadline, output):
     before = shared.inspect(transport)
     if before['boot_id'] != value['boot_id']:
         raise shared.Refusal('cable-lost')
+    executable = select_executable(transport, before['service']['LoadState'], deadline=deadline)
     budget = int(remaining(deadline) * 1000) - 1500
     if budget < 1:
         raise shared.Refusal('timeout')
@@ -44,7 +46,7 @@ def execute(transport, value, deadline, output):
     stop = threading.Event()
     try:
         channel.settimeout(min(.2, remaining(deadline)))
-        channel.exec_command(PREFIX + SELECTOR + ' --sync-mode-input -')
+        channel.exec_command(f'{COMMAND_PREFIX} {executable} --sync-mode-operation {SELECTOR} --sync-mode-input -')
         send(channel, body, deadline, stop)
         channel.shutdown_write()
         count = diagnostics = 0
@@ -69,8 +71,7 @@ def execute(transport, value, deadline, output):
                 time.sleep(.01)
         status = channel.recv_exit_status()
         remaining(deadline)
-        if shared.inspect(transport) != before:
-            raise shared.Refusal('cable-lost')
+        confirm_executable(transport, before, executable, deadline=deadline)
         remaining(deadline)
         if count == 0 and status in (2, 126, 127):
             # Old executables reject the fixed selector before producing stdout.
