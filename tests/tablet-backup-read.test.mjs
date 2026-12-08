@@ -59,10 +59,10 @@ test('wired catalogue consumes all pages and selects only the original marker', 
   assert.equal(h.requests.length, 3);
 });
 
-test('reports older, unqualified, expired, busy and empty tablets separately', async t => {
+test('reports older, unqualified, expired, unavailable, busy and empty tablets separately', async t => {
   const h = await hostFixture(t, 0);
   for (const [scenario, expected] of [['old', 'unsupported'], ['unqualified', 'unqualified'],
-    ['authorization-required', 'authorization-required'], ['busy', 'tablet-busy'],
+    ['authorization-required', 'authorization-required'], ['unavailable', 'unavailable'], ['busy', 'tablet-busy'],
     ['inspect-busy', 'tablet-busy'], ['local', 'unsupported'], ['available', 'empty']]) {
     h.setScenario(scenario);
     const result = await h.settle(scan);
