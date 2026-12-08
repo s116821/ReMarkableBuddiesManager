@@ -308,7 +308,10 @@ def backup_installation(transport, observation, *, deadline=None):
         entry = metadata(sftp, RM1_MAINTENANCE)
         if entry is None:
             raise Refusal('observation-unavailable')
-        return buddy, entry
+        # First configuration can add .config under /home/root. Keep directory
+        # modes and owners, and compare all fields for the executable itself.
+        directories = tuple(parent[:3] for parent in entry[:-1])
+        return buddy, directories, entry[-1]
     except (OSError, UnicodeError, ValueError):
         raise Refusal('observation-unavailable') from None
     finally:
