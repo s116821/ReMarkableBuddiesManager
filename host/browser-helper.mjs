@@ -1,5 +1,7 @@
 import {SharedPreferencesHost} from './shared-preferences.mjs';
+import {createIsolatedBackupComposition} from './isolated-backup-composition.mjs';
 import {IsolatedBackupHost} from './isolated-backup-host.mjs';
+import {TabletBackupReadPort} from './tablet-backup-read.mjs';
 import {ISOLATED_BACKUP_REQUEST_BYTES, parseIsolatedBackupJson, parseIsolatedBackupBridgeRequest} from './isolated-backup-protocol.mjs';
 import {IsolatedBackupPreferences} from './isolated-backup-preferences.mjs';
 import {parseSharedPreferenceRequest, sharedPreferenceContext, parseSharedPreferenceResult, FRAME_LIMIT} from './shared-preferences-protocol.mjs';
@@ -74,11 +76,18 @@ import {ConversationManagementHost} from './conversation-management.mjs';
 import {parseManagementRequest,parseManagementResult} from './conversation-management-protocol.mjs';
 // The host starts this helper explicitly; it serves the built UI on one loopback origin.
 export async function startHelper({ root, observer = new WiredObserver(), driveAuth, downloads = new ManagerDownloads(),
-  isolatedRootStore, backupComposition, backupRestoreDestination, capacitiesFactory = options => new CapacitiesConsent(options) }) {
+  isolatedRootStore, backupComposition, backupRestoreDestination, installedBackup,
+  capacitiesFactory = options => new CapacitiesConsent(options) }) {
   const store = backupComposition?.store ?? new DriveStore();
-  const isolatedBackup = backupComposition?.isolatedBackup ?? new IsolatedBackupHost({driveAuth});
+  const io = new MaintenanceIO();
+  const tabletBackup = !driveAuth && !backupComposition ? new TabletBackupReadPort({observer, io}) : null;
+  const openTabletRead = tabletBackup ? signal => tabletBackup.open(signal) : undefined;
+  if (openTabletRead && installedBackup) {
+    backupComposition = createIsolatedBackupComposition({...installedBackup, store, openTabletRead});
+  }
+  const isolatedBackup = backupComposition?.isolatedBackup ?? new IsolatedBackupHost({driveAuth, openTabletRead});
   let backupDocument = Symbol();
-  const io=new MaintenanceIO();let tabletDrive,sharedPreferences,portable,notebook,storageInitialization,firstConfiguration,ownedV3,localMode,isolatedRoot,product,basic,model,archive,research,memorySettings,credential,modelCredential,sourceCache,cacheCleanup,conversations,management,restore,notebookRestore,selected,handwriting;
+  let tabletDrive,sharedPreferences,portable,notebook,storageInitialization,firstConfiguration,ownedV3,localMode,isolatedRoot,product,basic,model,archive,research,memorySettings,credential,modelCredential,sourceCache,cacheCleanup,conversations,management,restore,notebookRestore,selected,handwriting;
   const invalidatePeers=owner=>{for(const peer of [tabletDrive,sharedPreferences,portable,notebookRestore,notebook,storageInitialization,firstConfiguration,ownedV3,localMode,isolatedRoot,product,basic,model,archive,research,memorySettings,credential,modelCredential,sourceCache,cacheCleanup,conversations,management,restore,selected,handwriting,forget])if(peer&&peer!==owner)peer.invalidate();};
   const forget = new MemoryForgetHost({ observer,io,beforeIO:()=>invalidatePeers(forget) });
   portable=new PortableConfigurationHost({observer,io,beforeIO:()=>invalidatePeers(portable)});
@@ -229,8 +238,9 @@ export async function startHelper({ root, observer = new WiredObserver(), driveA
       backupDocument = Symbol();
       void backupPreferences.invalidate(original);
       void firstConfiguration.invalidate(original);
-      observer.cancel();
+      tabletBackup?.disconnect();
       isolatedBackup.invalidate();
+      observer.cancel();
     }
     if (url.pathname === '/manager-shared-preferences') {
       if (url.search || req.method !== 'POST' || req.headers.origin !== origin ||
@@ -540,8 +550,13 @@ export async function startHelper({ root, observer = new WiredObserver(), driveA
       try { value = JSON.parse(body); } catch { return refuse(400); }
       if (!value || typeof value !== 'object' || Object.keys(value).join() !== 'action' || !['identity', 'observe', 'cancel', 'inspect-owned', 'inspect-runtime'].includes(value.action)) return refuse(400);
       try {
+        if (value.action === 'cancel' && tabletBackup) {
+          tabletBackup.disconnect();
+          isolatedBackup.invalidate();
+        }
         const output = value.action === 'identity' ? { contract_version: 1, kind: 'browser', transport: 'wired-maintenance' } :
-          value.action === 'cancel' ? observer.cancel() : value.action === 'inspect-runtime' ? await observer.inspectRuntime() : value.action === 'inspect-owned' ? await observer.inspectOwned() : await observer.observe();
+          value.action === 'cancel' ? observer.cancel() : value.action === 'inspect-runtime' ? await observer.inspectRuntime() : value.action === 'inspect-owned' ? await observer.inspectOwned() :
+          await (tabletBackup ? tabletBackup.observe(() => observer.observe()) : observer.observe());
         res.setHeader('Content-Type', 'application/json');
         res.end(JSON.stringify(output));
       } catch { return refuse(409); }

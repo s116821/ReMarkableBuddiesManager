@@ -10,7 +10,8 @@ export type IsolatedBackupRequest =
   | {version: 1; action: 'download'; operation: string; reference: string}
   | {version: 1; action: 'status' | 'cancel'; operation: string};
 export type IsolatedBackupStatus = 'scanning' | 'selecting' | 'observed' | 'empty' | 'selected' |
-  'unqualified' | 'unavailable' | 'invalid' | 'incomplete' | 'invalidated' | 'unsupported' | 'busy';
+  'unqualified' | 'unavailable' | 'invalid' | 'incomplete' | 'invalidated' | 'unsupported' | 'busy' |
+  'tablet-busy' | 'authorization-required' | 'mode-required';
 export interface IsolatedBackupRevision {
   reference: string;
   sha256: string;
@@ -27,7 +28,8 @@ export interface IsolatedBackupBrowseResult {
   selection: IsolatedBackupSelection | null;
 }
 export type IsolatedBackupDownloadStatus = 'downloading' | 'verified' | 'unavailable' | 'invalid' | 'incomplete' |
-  'invalidated' | 'insufficient-space' | 'verification-failed' | 'busy';
+  'invalidated' | 'insufficient-space' | 'verification-failed' | 'busy' |
+  'unsupported' | 'unqualified' | 'authorization-required' | 'tablet-busy';
 export interface IsolatedBackupInspection {
   format?: 6;
   markerSha256: string;

@@ -101,11 +101,11 @@ export function parseIsolatedBackupBridgeResult(value, request) {
 
 const statuses = new Set([
   'scanning', 'selecting', 'observed', 'empty', 'selected', 'unqualified', 'unavailable',
-  'invalid', 'incomplete', 'invalidated', 'unsupported', 'busy',
+  'invalid', 'incomplete', 'invalidated', 'unsupported', 'busy', 'tablet-busy', 'authorization-required', 'mode-required',
 ]);
 const downloadStatuses = new Set([
   'downloading', 'verified', 'unavailable', 'invalid', 'incomplete', 'invalidated',
-  'insufficient-space', 'verification-failed', 'busy',
+  'insufficient-space', 'verification-failed', 'busy', 'unsupported', 'unqualified', 'authorization-required', 'tablet-busy',
 ]);
 const count = (value, minimum, maximum) => Number.isSafeInteger(value) && value >= minimum && value <= maximum;
 
@@ -131,7 +131,7 @@ function parseDownloadResult(value, request) {
 
 function checkBackups(backups) {
   const ids = new Set(), backupsSeen = new Set();
-  let count = backups.length;
+  let count = 0;
   for (const row of backups) {
     if (!exact(row, 'backup', 'device', 'revisions') || !uuid(row.backup) || !uuid(row.device) ||
         !Array.isArray(row.revisions) || backupsSeen.has(row.backup)) refuse();

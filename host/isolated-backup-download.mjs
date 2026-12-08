@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import path from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
 import {strictJson} from './strict-json.mjs';
+import {BackupTransferFailure} from './isolated-backup-transfer.mjs';
 import {basicUuid} from './basic-settings-protocol.mjs';
 
 const MiB = 1024 * 1024;
@@ -119,17 +120,17 @@ function inspectReport(bytes, selected, manifest) {
 }
 
 function capture({operation, reference, selection}) {
+  const connected = typeof selection?.transfer === 'function';
   require(digest(operation) && digest(reference) && selection?.markerBytes instanceof Uint8Array &&
-    uint(selection.markerBytes.length, MAX_MARKER, 1) && providerId(selection.root?.id) &&
-    typeof selection.root.backup === 'string' &&
-    /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(selection.root.backup) &&
-    selection.root.backup !== '00000000-0000-0000-0000-000000000000' &&
-    providerId(selection.marker?.id) && selection.signal instanceof AbortSignal &&
-    selection.marker.bytes === selection.markerBytes.length && selection.marker.sha256 === hash(selection.markerBytes) &&
+    uint(selection.markerBytes.length, MAX_MARKER, 1) && selection.signal instanceof AbortSignal &&
+    selection.marker?.bytes === selection.markerBytes.length && selection.marker.sha256 === hash(selection.markerBytes) &&
     objectRef(selection.components?.data, MAX_MANIFEST, 1) &&
     objectRef(selection.components?.preferences, MAX_PREFERENCES, 1), 'invalidated');
+  require(connected ? selection.reference === reference :
+    providerId(selection.root?.id) && basicUuid(selection.root.backup) && providerId(selection.marker.id), 'invalidated');
   return {...structuredClone({root: selection.root, marker: selection.marker, components: selection.components}),
-    markerBytes: Buffer.from(selection.markerBytes), signal: selection.signal};
+    markerBytes: Buffer.from(selection.markerBytes), signal: selection.signal,
+    transfer: connected ? selection.transfer : null};
 }
 
 /**
@@ -167,7 +168,7 @@ export class IsolatedBackupDownload {
   #check(job) {
     const {selection, current, binding, controller, deadline} = job;
     require(!this.#disposed && this.#job === job && !controller.signal.aborted && !selection.signal.aborted &&
-      binding.isCurrent() === true && current() === true, 'invalidated');
+      (!binding || binding.isCurrent() === true) && current() === true, 'invalidated');
     require(this.#now() < deadline, 'incomplete');
   }
 
@@ -177,7 +178,7 @@ export class IsolatedBackupDownload {
   }
 
   async #authority(job, options = this.#options(job, 0)) {
-    await job.binding.checkCurrent(options);
+    await job.binding?.checkCurrent(options);
     this.#check(job);
   }
 
@@ -296,35 +297,68 @@ export class IsolatedBackupDownload {
     return job.pending;
   }
 
+  async #openStage(job, remaining) {
+    await this.#space(job, remaining);
+    await this.#authority(job);
+    job.stage = await this.#staging.create(this.#options(job, 0));
+    await this.#authority(job);
+    require(typeof job.stage?.root === 'string' && path.isAbsolute(job.stage.root) &&
+      path.resolve(job.stage.root) === job.stage.root, 'unavailable');
+  }
+
+  #transfer(job) {
+    const {selection} = job;
+    const {data, preferences} = selection.components;
+    return selection.transfer(this.#options(job, MAX_STAGED), async (frame, member) => {
+      const fixedBytes = data.bytes + preferences.bytes + selection.markerBytes.length;
+      require(frame.payload_bytes >= fixedBytes);
+      await this.#openStage(job, frame.payload_bytes);
+      const manifest = inventory(await this.#write(job, 'data/backup.json', data, () => member(data), true));
+      require(frame.object_count === manifest.objects.length &&
+        frame.payload_bytes === fixedBytes + manifest.objects.reduce((total, ref) => total + ref.bytes, 0));
+      const objects = [...manifest.objects].sort((left, right) => left.sha256 < right.sha256 ? -1 : 1);
+      for (const ref of objects) {
+        await this.#space(job, frame.payload_bytes - job.written);
+        await this.#write(job, 'data/objects/' + ref.sha256, ref, () => member(ref));
+      }
+      await this.#space(job, frame.payload_bytes - job.written);
+      await this.#write(job, 'portable-configuration.json', preferences, () => member(preferences));
+      const marker = await this.#write(job, 'isolated-backup.json', selection.marker, () => member(selection.marker), true);
+      require(marker.equals(selection.markerBytes));
+      return manifest;
+    });
+  }
+
+  async #downloadDirect(job) {
+    const {selection} = job;
+    require(['checkCurrent', 'listObject', 'readObjectMetadata', 'streamObject'].every(method => typeof job.binding?.[method] === 'function'),
+      'unavailable');
+    const {data, preferences} = selection.components;
+    const selectedBytes = data.bytes + preferences.bytes + selection.markerBytes.length;
+    await this.#openStage(job, selectedBytes);
+    const manifest = inventory(await this.#downloadFile(job, 'data/backup.json', data, true));
+    const total = selectedBytes + manifest.objects.reduce((size, ref) => size + ref.bytes, 0);
+    require(total <= MAX_STAGED, 'incomplete');
+    for (const ref of manifest.objects) {
+      await this.#space(job, total - job.written);
+      await this.#downloadFile(job, 'data/objects/' + ref.sha256, ref);
+    }
+    await this.#space(job, total - job.written);
+    await this.#downloadFile(job, 'portable-configuration.json', preferences);
+    await this.#space(job, total - job.written);
+    await this.#write(job, 'isolated-backup.json', selection.marker, () => [selection.markerBytes]);
+    return manifest;
+  }
+
   async #run(job) {
     try {
       const {selection} = job;
       this.#check(job);
-      require(['checkCurrent', 'listObject', 'readObjectMetadata', 'streamObject'].every(method => typeof job.binding[method] === 'function'),
-        'unavailable');
+      require(selection.transfer || job.binding, 'unavailable');
       await this.#authority(job);
       require(await this.#verifier.available(this.#options(job, 0)) === true, 'unavailable');
       require(await this.#staging.available(this.#options(job, 0)) === true, 'unavailable');
-      const {data, preferences} = selection.components;
-      const selectedBytes = data.bytes + preferences.bytes + selection.markerBytes.length;
-      await this.#space(job, selectedBytes);
-      await this.#authority(job);
-      job.stage = await this.#staging.create(this.#options(job, 0));
-      await this.#authority(job);
-      require(typeof job.stage?.root === 'string' && path.isAbsolute(job.stage.root) &&
-        path.resolve(job.stage.root) === job.stage.root, 'unavailable');
-
-      const manifest = inventory(await this.#downloadFile(job, 'data/backup.json', data, true));
-      const total = selectedBytes + manifest.objects.reduce((size, ref) => size + ref.bytes, 0);
-      require(total <= MAX_STAGED, 'incomplete');
-      for (const ref of manifest.objects) {
-        await this.#space(job, total - job.written);
-        await this.#downloadFile(job, 'data/objects/' + ref.sha256, ref);
-      }
-      await this.#space(job, total - job.written);
-      await this.#downloadFile(job, 'portable-configuration.json', preferences);
-      await this.#space(job, total - job.written);
-      await this.#write(job, 'isolated-backup.json', selection.marker, () => [selection.markerBytes]);
+      const manifest = selection.transfer ? await this.#transfer(job) : await this.#downloadDirect(job);
 
       require(await job.stage.assertOwned(job.files.map(file => file.name), this.#options(job, 0)) === true);
       await this.#authority(job);
@@ -345,7 +379,7 @@ export class IsolatedBackupDownload {
       if (!job.controller.signal.aborted && !job.selection.signal.aborted) {
         try { this.#check(job); } catch (changed) { error = changed; }
       }
-      let status = error instanceof DownloadFailure ? error.message : 'unavailable';
+      let status = error instanceof DownloadFailure || error instanceof BackupTransferFailure ? error.message : 'unavailable';
       if (job.selection.signal.aborted) status = 'invalidated';
       else if (job.timedOut) status = 'incomplete';
       else if (job.cancelled) status = 'invalidated';
@@ -453,7 +487,7 @@ export class IsolatedBackupDownload {
       }
       const cleanupPending = await this.#retire(job);
       if (status === 'handed-off' && (job.cancelled || job.selection.signal.aborted ||
-          !job.current() || !job.binding.isCurrent() || this.#now() >= job.deadline)) status = 'invalidated';
+          !job.current() || job.binding && !job.binding.isCurrent() || this.#now() >= job.deadline)) status = 'invalidated';
       return reply(status, null, cleanupPending);
     });
     return job.handoff;

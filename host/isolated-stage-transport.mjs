@@ -10,7 +10,7 @@ const MiB = 1024 * 1024;
 const BACKUP = 'data/backup.json';
 const PORTABLE = 'portable-configuration.json';
 const MARKER = 'isolated-backup.json';
-const DOMAIN = 'remarkable-buddies-restore-stage-inventory-v1\0';
+export const STAGE_INVENTORY_DOMAIN = 'remarkable-buddies-restore-stage-inventory-v1\0';
 const RECEIVE = 'receive-isolated-stage';
 const CHECK = 'check-isolated-stage';
 const RELEASE = 'release-isolated-stage';
@@ -60,7 +60,7 @@ function inventory(source) {
   const object_count = objectNames.length;
   const count = Buffer.alloc(4);
   count.writeUInt32BE(object_count);
-  const digest = createHash('sha256').update(DOMAIN).update(count);
+  const digest = createHash('sha256').update(STAGE_INVENTORY_DOMAIN).update(count);
   const ordered = [BACKUP, ...objectNames, PORTABLE, MARKER].map(name => {
     const member = names.get(name);
     const descriptor = Buffer.alloc(40);

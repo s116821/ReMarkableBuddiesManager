@@ -804,7 +804,7 @@
   <section class="ui-panel mt-6" [attr.aria-labelledby]="restorePrefix+'-title'">
     <h2 [id]="restorePrefix+'-title'" class="ui-heading">{{ family==='notebook' ? 'Restore a notebook archive on this tablet' : 'Restore an archive already on this tablet' }}</h2>
     @if (family==='notebook') {
-      <p class="mt-2">Enter a tablet path to add this tablet’s own Buddy archive to its existing notebook history.</p>
+      <p class="mt-2">Enter the path to a Buddy notebook archive on this tablet. A replacement tablet needs empty, initialized Buddy storage and a compatible data-only archive.</p>
     } @else { <p class="mt-2">Add archived Buddy data without replacing current records. Enter a tablet path. This cannot set up an empty or replacement tablet or restore native pages.</p> }
     <label class="block mt-3" [for]="restorePrefix+'-source'">Archive path on this tablet</label>
     <textarea [id]="restorePrefix+'-source'" class="ui-field block w-full sm:w-full max-w-full" rows="2" wrap="off" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" [value]="app.restoreSourceText(family)" (beforeinput)="app.beforeRestoreSource($event,family)" (input)="app.updateRestoreSource($event,family)" (paste)="app.pasteRestoreSource($event,family)" [disabled]="restore.busy || app.restorePeerBusy(family)" [attr.aria-describedby]="restorePrefix+'-input-help'"></textarea>
@@ -819,7 +819,11 @@
     <p class="mt-3" role="status" [attr.data-testid]="restorePrefix+'-status'">{{ restore.status }}</p>
     @if (restore.view?.preview; as preview) {
       <div class="mt-3" [attr.data-testid]="restorePrefix+'-preview'">
-        <p>The archive's Buddy data will be added without replacing current records.</p>
+        @if (restore.view.report?.operation === 'prepare-replacement') {
+          <p>The archive’s history will be restored to this empty Buddy store. The tablet keeps its own identity and the imported history keeps its authors.</p>
+        } @else {
+          <p>The archive's Buddy data will be added without replacing current records.</p>
+        }
         <p>Archive media: {{ preview.source.complete_media ? 'complete' : 'some media is not included' }}. Media after restore: {{ preview.target.complete_media ? 'complete' : 'some media will still be missing' }}.</p>
         <p>Saved settings included: {{ preview.target.configuration_included ? 'yes, saved separately but not applied' : 'no' }}. Credentials will not be changed.</p>
         <p>Running Buddy and native pages will not be checked. This restore does not restart Buddy or activate saved settings.</p>
@@ -839,7 +843,7 @@
     }
     <details class="mt-3" [attr.data-testid]="restorePrefix+'-technical'">
       <summary>Technical details</summary>
-      @if (family==='notebook') { <p>Tablet paths support same-tablet format 4 and compatible format 6 archives with complete media. A verified, data-only format 6 cloud backup can also restore notebook history to a replacement tablet with an initialized, empty Buddy store.</p> }
+      @if (family==='notebook') { <p>Tablet paths support same-tablet format 4 and compatible format 6 archives with complete media. A compatible data-only format 6 archive from another tablet requires an initialized, empty Buddy store in Local-only mode or with no saved mode.</p> }
       @else { <p>Supports ordinary format1 archives on existing local-only Buddy storage. Selected, shared, isolated and generation4 target stores are unsupported.</p> }
       @if (restore.view?.preview; as preview) {
         <div [attr.data-testid]="restorePrefix+'-counts'"><p>Archive: {{ preview.source.manifests }} manifests, {{ preview.source.objects }} objects.</p><p>Combined data: {{ preview.target.manifests }} manifests, {{ preview.target.objects }} objects; {{ preview.additional_manifests }} additional manifests.</p></div>
@@ -1070,10 +1074,57 @@
 @if (app.isView('backup','cloud')) {
   <section class="ui-panel" aria-labelledby="cloud-backups-title">
     <h2 id="cloud-backups-title">Cloud backups</h2>
-    @if (app.connection().status === 'observed') {
-      <p>Cloud backup browsing requires a supported Drive operation on this tablet.</p>
-    } @else {
+    @if (app.connection().status !== 'observed') {
       <p>Reconnect your tablet to check for cloud backups.</p>
+    } @else if (!app.host.isolatedBackup) {
+      <p>This Manager host cannot check cloud backups.</p>
+    } @else {
+      <p>Check the connected tablet’s Google Drive backup and choose a revision.</p>
+      <div class="my-3 flex flex-wrap gap-3">
+        <button class="ui-button ui-button-secondary" type="button" (click)="app.scanCloudBackups()" [disabled]="!app.canBrowseCloudBackups()">Scan for cloud backups</button>
+        <button class="ui-button ui-button-secondary" type="button" (click)="app.openArchiveRestore()">Restore an archive already on this tablet</button>
+        @if (app.cloudBackup().busy || app.cloudBackup().backups.length) {
+          <button class="ui-button ui-button-secondary" type="button" (click)="app.clearCloudBackups()">{{ app.cloudBackup().busy ? 'Cancel backup check' : 'Clear backup results' }}</button>
+        }
+      </div>
+      <p role="status" data-testid="cloud-backup-status">{{ app.cloudBackup().message }}</p>
+      @if (app.cloudBackup().cleanupPending) {
+        <p role="alert" class="ui-warning">Manager could not confirm removal of the temporary backup files.</p>
+      }
+      @if (app.cloudBackup().backups.length) {
+        <ul class="my-3 space-y-4" data-testid="cloud-backup-list">
+          @for (backup of app.cloudBackup().backups; track backup.backup) {
+            <li class="wrap-anywhere">
+              <p class="font-semibold">Backup {{ backup.backup }}</p>
+              <p class="text-sm text-muted">Device {{ backup.device }}</p>
+              <ul class="mt-2 space-y-2">
+                @for (revision of backup.revisions.slice().reverse(); track revision.reference) {
+                  <li class="flex flex-wrap items-center gap-2">
+                    <code>{{ revision.sha256.slice(0, 12) }}</code>
+                    @if (revision.newestObserved) { <span>Newest in this scan</span> }
+                    <button class="ui-button ui-button-secondary" type="button" (click)="app.selectCloudBackup(revision.reference)" [disabled]="!app.canBrowseCloudBackups() || app.cloudBackup().selectedChoice === revision.reference">
+                      {{ app.cloudBackup().selectedChoice === revision.reference ? 'Selected revision' : 'Select revision' }}
+                    </button>
+                  </li>
+                }
+              </ul>
+            </li>
+          }
+        </ul>
+      }
+      @if (app.cloudBackup().selected; as selected) {
+        <p class="my-3 wrap-anywhere" data-testid="cloud-backup-selection">Verified revision marker <code>{{ selected.sha256 }}</code>.</p>
+        @if (!app.cloudBackup().downloadAttempted) {
+          <button class="ui-button ui-button-primary" type="button" (click)="app.downloadCloudBackup()" [disabled]="!app.canBrowseCloudBackups()">Download and verify</button>
+        }
+        @if (app.cloudBackup().inspection; as inspection) {
+          <p class="mt-3" data-testid="cloud-backup-verification">{{ inspection.manifests }} archive manifests and {{ inspection.objects }} stored objects verified.</p>
+          @if (app.cloudBackup().previewAvailable && inspection.declaredSettings > 0) {
+            <button class="ui-button ui-button-secondary" type="button" (click)="app.reviewCloudBackupPreferences()" [disabled]="!app.canBrowseCloudBackups() || !app.portableAvailable()">Review backup preferences</button>
+          }
+          <p>Buddy data restore requires a tablet in Local-only mode or with no saved mode.</p>
+        }
+      }
     }
   </section>
 }

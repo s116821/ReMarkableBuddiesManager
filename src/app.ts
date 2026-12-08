@@ -9,6 +9,7 @@ import {FirstConfigurationController} from './first-configuration';
 import type {StorageInitializationRetained} from '../host/storage-initialization-protocol.mjs';
 import {OwnedV3Controller,ownedV3Rows,exactCount} from './owned-data-v3';
 import {LocalModeChoiceController} from './local-mode-choice';
+import {IsolatedBackupController} from './isolated-backup';
 import type {LocalModeRetained} from '../host/local-mode-choice-protocol.mjs';
 import {IsolatedRootController, isolatedRootReportLabel} from './isolated-root';
 import type {IsolatedRootRequest, IsolatedRootRetained} from '../host/isolated-root-protocol.mjs';
@@ -109,6 +110,7 @@ export class App implements OnDestroy {
     add('settings','reader','Reader & Writer',this.product());
     add('settings','shared','Shared preferences',{...this.sharedPreferences(), uncertain:this.sharedPreferences().state === 'unknown'});
     add('backup','setup','Backup setup',this.isolatedRoot());
+    add('backup','cloud','Cloud backups',this.cloudBackup());
     add('tablet','setup','First configuration',{...this.firstConfiguration(), uncertain:this.firstConfigurationUnknown()});
     add('settings','model','Model connection',this.model());
     add('settings','model','API key',this.fileCredential());
@@ -163,6 +165,7 @@ export class App implements OnDestroy {
       this.clearSharedPrivateView();
       if (!this.sharedPreferences().busy) this.sharedPreferenceController.hide();
     }
+    if (this.isView('backup', 'cloud') || this.cloudPreferencesPreview) this.clearCloudBackups();
     if (this.isView('backup', 'setup') && !this.isolatedRoot().busy) this.clearIsolatedRoot();
     if ((this.isView('backup', 'setup') || this.isView('backup', 'mode')) &&
         !this.localModeChoice().busy && this.localModeChoice().view?.state === 'ready') this.localModeController.clear();
@@ -257,6 +260,10 @@ export class App implements OnDestroy {
     (this.capacities().pending === 'begin' || this.capacities().ownsFlow));
   readonly canCheckCapacities = computed(() => capacitiesMayCheck(this.capacities().status));
   private capacitiesOriginal: Pick<import('./observation').TabletObservation,'connection_id'|'boot_id'> | null = null;
+  private readonly cloudBackupController = new IsolatedBackupController(
+    request => this.host.isolatedBackup!(request), state => this.cloudBackup.set(state));
+  readonly cloudBackup = signal(this.cloudBackupController.state);
+  private cloudPreferencesPreview = false;
   private readonly tabletDriveController = new TabletDriveSetupController(
     request => this.host.tabletDriveSetup ? this.host.tabletDriveSetup(request) : Promise.reject(Error('Tablet Drive setup unavailable')),
     state => this.tabletDrive.set(state), target => {
@@ -445,11 +452,13 @@ export class App implements OnDestroy {
   readonly research=signal(this.researchController.state);
   private readonly connectionController = new ConnectionController(this.host, state => {
     const previous = this.connection().observation;
+    const tablet = state.observation;
+    const tabletChanged = tablet?.connection_id !== previous?.connection_id || tablet?.boot_id !== previous?.boot_id;
+    if (!tablet || tabletChanged) this.clearCloudBackups();
     this.tabletDriveController.clear(); this.firstConfigurationController.discard(); this.clearPortable(); this.savedConfigurationController.clear();
     this.clearInspectionPeers(); this.memoryInspectionController.clear(); this.savedModeController.clear(); this.memoryController.clear();
     this.ownedController.clear(); this.personalizationController.clear(); this.runtimeController.clear(); this.connection.set(state);
-    const tablet = state.observation;
-    if (tablet && (tablet.connection_id !== previous?.connection_id || tablet.boot_id !== previous.boot_id)) {
+    if (tablet && tabletChanged) {
       void this.capacitiesController.refresh();
     }
     if (state.status === 'observed' && this.host.firstConfiguration) void this.firstConfigurationController.retained(this.host.firstConfiguration);
@@ -485,7 +494,7 @@ export class App implements OnDestroy {
   private readonly managerReleases = new ReleaseController(null, state => this.managerRelease.set(state), undefined, 'manager');
   readonly managerRelease = signal(this.managerReleases.state);
   private readonly clearFileOnHidden=()=>{if(document.visibilityState==='hidden'){this.firstConfigurationController.discard();this.stopLocalModeOnLifecycle();this.localModeController.clear();this.productController.clear();this.clearSharedArchivePeers2();this.fileCredentialController.clear();}};
-  private readonly clearModelOnPageHide=()=>{this.capacitiesController.pageHidden();this.firstConfigurationController.discard();this.stopLocalModeOnLifecycle();this.localModeController.clear();this.productController.clear();this.exportController.clear();this.cleanupController.clear();this.handwritingController.clear();this.clearArchivePeers();this.modelController.clear();};
+  private readonly clearModelOnPageHide=()=>{this.capacitiesController.pageHidden();this.clearCloudBackups();this.firstConfigurationController.discard();this.stopLocalModeOnLifecycle();this.localModeController.clear();this.productController.clear();this.exportController.clear();this.cleanupController.clear();this.handwritingController.clear();this.clearArchivePeers();this.modelController.clear();};
   constructor() { void this.capacitiesController.refresh(); if (this.host.firstConfiguration) void this.firstConfigurationController.retained(this.host.firstConfiguration); this.refreshIsolatedRootOriginals(); if (this.host.sharedPreferences) void this.sharedPreferenceController.run(this.host.sharedPreferences, {action: 'retained'}); if(this.host.portableConfiguration)void this.portableController.retained({portableConfiguration:q=>this.host.portableConfiguration!(q)}); if(this.host.notebookRestore)void this.notebookRestoreController.retained(this.host); if(this.host.notebookArchive)void this.notebookController.retained({notebookArchive:q=>this.host.notebookArchive!(q)}); if(this.host.storageInitialization)void this.storageInitializationController.retained(this.storageInitializationAdapter()); if(this.host.localModeChoice)void this.localModeController.retained({localModeChoice:q=>this.host.localModeChoice!(q)}); if(this.host.handwritingRecords)void this.handwritingController.retained({handwritingRecords:q=>this.host.handwritingRecords!(q)}); if(this.host.selectedArchive)void this.selectedController.retained({selectedArchive:q=>this.host.selectedArchive!(q)}); if(this.host.ordinaryRestore)void this.restoreController.retained({ordinaryRestore:q=>this.host.ordinaryRestore!(q)}); if(this.host.modelCredential)void this.fileCredentialController.retained({modelCredential:q=>this.host.modelCredential!(q)}); if(this.host.credentialReference)void this.credentialController.retained({credentialReference:q=>this.host.credentialReference!(q)}); if(this.host.memorySettings)void this.memorySettingsController.retained({memorySettings:q=>this.host.memorySettings!(q)}); if(this.host.researchSettings)void this.researchController.retained({researchSettings:q=>this.host.researchSettings!(q)}); window.addEventListener('pagehide',this.clearModelOnPageHide); document.addEventListener('visibilitychange',this.clearFileOnHidden); if(this.host.ordinaryExport)void this.exportController.retained({ordinaryExport:q=>this.host.ordinaryExport!(q)}); if(this.host.modelSettings)void this.modelController.retained({modelSettings:q=>this.host.modelSettings!(q)}); if(this.host.productSettings)void this.productController.retained({productSettings:q=>this.host.productSettings!(q)}); if(this.host.basicSettings)void this.basicController.retained({basicSettings:q=>this.host.basicSettings!(q)}); if (this.host.memoryForget) void this.forgetController.run({ memoryForget: request => this.host.memoryForget!(request) }, { action:'status' }); this.releases.start(); this.managerReleases.start(); void this.downloadController.request({action: 'status'}); }
   private preferenceStorage(): Storage | null { try { return window.localStorage; } catch { return null; } }
   connectTablet() { if (!this.firstConfiguration().busy && !this.capacitiesLocked()) void this.connectionController.connect(); }
@@ -1082,6 +1091,46 @@ export class App implements OnDestroy {
     event.preventDefault(); this.personalizationText.set(next); field.value = next.replace(/\r\n?/g, '\n');
   }
   togglePersonalization(event: Event) { this.personalizationEnabled.set((event.target as HTMLInputElement).checked); }
+  canBrowseCloudBackups() {
+    return this.isView('backup', 'cloud') && !!this.host.isolatedBackup && this.connection().status === 'observed' &&
+      !this.cloudBackup().busy && !this.firstConfiguration().busy && !this.isolatedRoot().busy && !this.isolatedRootPeerBusy();
+  }
+  async scanCloudBackups() {
+    const tablet = this.connection().observation;
+    if (!tablet || !this.canBrowseCloudBackups()) return;
+    try { await this.connectionController.pauseObservation(); }
+    catch { return this.cloudBackupController.clear('Read tablet state again before checking cloud backups.'); }
+    if (this.connection().observation === tablet && this.canBrowseCloudBackups()) await this.cloudBackupController.scan();
+  }
+  selectCloudBackup(reference: string) {
+    if (this.canBrowseCloudBackups()) void this.cloudBackupController.select(reference);
+  }
+  openArchiveRestore() {
+    this.chooseArchive('task', 'restore');
+    if (this.archiveFamily() === 'history') this.archiveFamily.set('notebook');
+    this.navigate('backup', 'archives');
+  }
+
+  downloadCloudBackup() {
+    if (this.canBrowseCloudBackups()) void this.cloudBackupController.download();
+  }
+  async reviewCloudBackupPreferences() {
+    const target = this.connection().observation;
+    if (!target || !this.canBrowseCloudBackups() || !this.cloudBackup().previewAvailable || !this.portableAvailable()) return;
+    this.clearPortablePeers();
+    this.cloudPreferencesPreview = true;
+    this.showLocation(resolveLocation('settings', 'preferences'));
+    const current = () => this.connection().observation === target && this.cloudPreferencesPreview &&
+      this.isView('settings', 'preferences') && this.profile().savedConfigurationProbe;
+    const pause = async () => { await this.connectionController.pauseObservation(); return current(); };
+    await this.cloudBackupController.previewPreferences(target, pause, current,
+      deadline => this.portableController.beginBackupPreview(target, deadline, () => this.clearCloudBackups()));
+  }
+  clearCloudBackups() {
+    this.cloudPreferencesPreview = false;
+    this.cloudBackupController.cancel();
+  }
+
   canSetupTabletDrive() {
     return !!this.host.tabletDriveSetup && !!this.connection().observation && this.profile().savedModeProbe &&
       !this.tabletDrive().busy && !this.firstConfiguration().busy && !this.isolatedRoot().busy && !this.isolatedRootPeerBusy();
