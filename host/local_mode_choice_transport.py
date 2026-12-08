@@ -9,7 +9,7 @@ import threading
 import time
 from urllib.parse import parse_qsl, urlsplit
 import wired_observer as shared
-from personalization_transport import COMMAND_PREFIX, confirm_executable, select_executable
+from personalization_transport import COMMAND_PREFIX, confirm_executable, select_backup_executable
 
 MAX_REQUEST = 24576
 MAX_RESPONSE = 16384
@@ -470,7 +470,8 @@ def execute(transport, v, deadline=None):
     remaining()
     if before['boot_id'] != v['boot_id']:
         raise shared.Refusal('cable-lost')
-    executable = select_executable(transport, before['service']['LoadState'], deadline=deadline)
+    selection = select_backup_executable(transport, before, deadline=deadline)
+    executable = selection[0]
     provisioning = selector == PROVISION
     bounded_ack = provisioning or strict_eof
     command_deadline = None
@@ -555,7 +556,7 @@ def execute(transport, v, deadline=None):
     unsupported = code in unsupported_codes and (not backup_read or not output)
     status = 'reported' if report is not None else 'unsupported' if unsupported else 'unavailable'
     remaining()
-    confirm_executable(transport, before, executable, deadline=deadline)
+    confirm_executable(transport, before, selection, deadline=deadline)
     remaining()
     before['_local_mode_raw'] = {'status': status, 'stdout_base64': base64.b64encode(output).decode('ascii') if report is not None else None}
     return before

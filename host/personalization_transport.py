@@ -100,10 +100,17 @@ def select_executable(transport, load_state, *, without_arguments=False, deadlin
     raise shared.Refusal('observation-unavailable')
 
 
-def confirm_executable(transport, before, executable, *, deadline=None):
-    # A valid report still belongs to the observed tablet and its original launcher.
+def select_backup_executable(transport, observation, *, deadline=None):
+    load_state = observation['service']['LoadState']
+    executable = select_executable(transport, load_state, deadline=deadline)
+    installation = shared.backup_installation(transport, observation, deadline=deadline) if load_state == 'not-found' else None
+    return (RESIDENT if installation is not None else executable), installation
+
+
+def confirm_executable(transport, before, selection, *, deadline=None):
+    # Bind the report to the original tablet, launcher and package when selected.
     after = shared.inspect(transport)
-    if after != before or select_executable(transport, after['service']['LoadState'], deadline=deadline) != executable:
+    if after != before or select_backup_executable(transport, after, deadline=deadline) != selection:
         raise shared.Refusal('cable-lost')
 
 

@@ -22,6 +22,8 @@ VELLUM_DATABASE = '/home/root/.vellum/lib/apk/db/installed'
 VELLUM_EXTRA_LAYER = '/home/root/.vellum/lib/apk/db-uvol'
 APK_VERSION = re.compile(r'[0-9][A-Za-z0-9._+]{0,84}-r[0-9]{1,8}')
 EXACT_FIRMWARE = re.compile(r'remarkable-os=([0-9]{1,8}(?:\.[0-9]{1,8}){3})-r[0-9]{1,8}')
+RM1_MAINTENANCE = '/home/root/.local/lib/remarkable-buddies/reader-buddy'
+RM1_FIRMWARE = '3.29.1.0'
 OWNED_COMMAND = '/usr/bin/env -i HOME=/home/root PATH=/opt/bin:/usr/bin:/bin REMARKABLE_BUDDIES_CONFIG=/home/root/.config/remarkable-buddies/config.json /opt/bin/reader-buddy --inspect-owned-data'
 COMMAND = 'uname -m; systemctl show reader-buddy.service --no-pager -p LoadState -p ActiveState -p SubState'
 STATUSES = {'unconfigured', 'unsupported-host', 'disconnected', 'usb-start-failed', 'untrusted', 'authentication-required',
@@ -212,42 +214,108 @@ def setting(text, key):
     return safe_value(matches[0]) if len(matches) == 1 else None
 
 
+def vellum_database(sftp):
+    try:
+        sftp.lstat(VELLUM_EXTRA_LAYER)
+    except FileNotFoundError:
+        pass
+    else:
+        raise Refusal('observation-unavailable')
+    try:
+        canonical = sftp.normalize(VELLUM_DATABASE)
+    except FileNotFoundError:
+        return None
+    if canonical != VELLUM_DATABASE:
+        raise Refusal('observation-unavailable')
+    return Reads(sftp, PACKAGE_LIMIT).file(VELLUM_DATABASE, limit=PACKAGE_LIMIT, optional=True)
+
+def vellum_records(database):
+    return [[line.partition(':') for line in stanza.split('\n')]
+            for stanza in (database or '').split('\n\n')]
+
+def field_values(record, name):
+    return [value for key, sep, value in record if key == name and sep]
+
+def buddy_package(records):
+    matches = [record for record in records if 'remarkable-buddies' in field_values(record, 'P')]
+    if not matches:
+        return None
+    if len(matches) != 1 or field_values(matches[0], 'P') != ['remarkable-buddies']:
+        raise Refusal('observation-unavailable')
+    versions = field_values(matches[0], 'V')
+    if len(versions) != 1 or not APK_VERSION.fullmatch(versions[0]):
+        raise Refusal('observation-unavailable')
+    return matches[0]
+
 def installed_buddy(sftp):
     """Read only the root-layer record. It does not prove ownership of any file."""
     try:
-        try:
-            sftp.lstat(VELLUM_EXTRA_LAYER)
-        except FileNotFoundError:
-            pass
-        else:
-            return None, None
-        if sftp.normalize(VELLUM_DATABASE) != VELLUM_DATABASE:
-            return None, None
-        database = Reads(sftp, PACKAGE_LIMIT).file(VELLUM_DATABASE, limit=PACKAGE_LIMIT)
+        record = buddy_package(vellum_records(vellum_database(sftp)))
     except (OSError, UnicodeError, Refusal):
         return None, None
-
-    records = []
-    for stanza in database.split('\n\n'):
-        fields = [line.partition(':') for line in stanza.split('\n')]
-        names = [value for key, sep, value in fields if key == 'P' and sep]
-        if 'remarkable-buddies' not in names:
-            continue
-        if names != ['remarkable-buddies']:
-            return None, None
-        records.append(fields)
-    if len(records) != 1:
+    if record is None:
         return None, None
-    versions = [value for key, sep, value in records[0] if key == 'V' and sep]
-    if len(versions) != 1 or not APK_VERSION.fullmatch(versions[0]):
-        return None, None
-    dependencies = [value for key, sep, value in records[0] if key == 'D' and sep]
+    version = field_values(record, 'V')[0]
+    dependencies = field_values(record, 'D')
     firmware_deps = [
         dependency for dependency in dependencies[0].split()
         if re.split('[<=>~]', dependency.lstrip('!'), maxsplit=1)[0] == 'remarkable-os'
     ] if len(dependencies) == 1 else []
     firmware = EXACT_FIRMWARE.fullmatch(firmware_deps[0]) if len(firmware_deps) == 1 else None
-    return versions[0], firmware[1] if firmware else None
+    return version, firmware[1] if firmware else None
+
+
+def owned_package_paths(record):
+    directory = None
+    for key, sep, value in record:
+        if key == 'F' and sep:
+            directory = value
+        elif key == 'R' and sep and directory is not None:
+            yield '/' + directory + '/' + value
+
+
+def backup_installation(transport, observation, *, deadline=None):
+    """Select the package-owned RM1 binary without granting install authority."""
+    if (observation.get('model') not in ('reMarkable 1', 'reMarkable 1.0')
+            or observation.get('service', {}).get('LoadState') != 'not-found'):
+        return None
+    import paramiko
+    from runtime_identity_transport import metadata
+
+    timeout = 2 if deadline is None else min(2, deadline - time.monotonic())
+    if timeout <= 0:
+        raise Refusal('timeout')
+    sftp = paramiko.SFTPClient.from_transport(transport)
+    try:
+        sftp.get_channel().settimeout(timeout)
+        records = vellum_records(vellum_database(sftp))
+        buddy = buddy_package(records)
+        owners = [record for record in records for path in owned_package_paths(record)
+                  if path == RM1_MAINTENANCE]
+        dependencies = field_values(buddy, 'D') if buddy is not None else []
+        if not owners and not any('rm1' in dep.split() for dep in dependencies):
+            return None
+        if (observation.get('architecture') != 'armv7l'
+                or observation.get('firmware') != RM1_FIRMWARE
+                or observation.get('firmware_conflict') is not False
+                or buddy is None or len(owners) != 1 or owners[0] is not buddy
+                or field_values(buddy, 'A') != ['armv7'] or len(dependencies) != 1
+                or sorted(dependencies[0].split()) != [f'remarkable-os={RM1_FIRMWARE}-r0', 'rm1']):
+            raise Refusal('observation-unavailable')
+        db_info = sftp.lstat(VELLUM_DATABASE)
+        if not stat.S_ISREG(db_info.st_mode) or db_info.st_uid != 0 or db_info.st_mode & 0o022:
+            raise Refusal('observation-unavailable')
+        entry = metadata(sftp, RM1_MAINTENANCE)
+        if entry is None:
+            raise Refusal('observation-unavailable')
+        # First configuration can add .config under /home/root. Keep directory
+        # modes and owners, and compare all fields for the executable itself.
+        directories = tuple(parent[:3] for parent in entry[:-1])
+        return buddy, directories, entry[-1]
+    except (OSError, UnicodeError, ValueError):
+        raise Refusal('observation-unavailable') from None
+    finally:
+        sftp.close()
 
 
 def inspect(transport, *, include_package=False):

@@ -1,9 +1,11 @@
 """Synthetic channel controls; no SSH/device/provider contact."""
 import base64
 import hashlib
+import io
 import json
 from pathlib import Path
 import subprocess
+import stat
 import sys
 import threading
 import time
@@ -399,6 +401,59 @@ class Transport(unittest.TestCase):
         with self.assertRaises(ValueError):
             q.drive_consent_report(dict(report, action='finish-consent'),
                                    q.drive_request(json.dumps(finish).encode()))
+
+    def test_rm1_drive_begin_uses_only_the_matching_vellum_owned_binary(self):
+        shared = q.shared
+        observed = {'boot_id': BOOT, 'model': 'reMarkable 1', 'architecture': 'armv7l',
+                    'firmware': '3.29.1.0', 'firmware_conflict': False,
+                    'service': {'LoadState': 'not-found'}}
+        record = (b'P:remarkable-buddies\nV:0.80.0-r0\nA:armv7\nD:rm1 remarkable-os=3.29.1.0-r0\n'
+                  b'F:home/root/.local/lib/remarkable-buddies\nR:reader-buddy\n')
+        selector = dict(DRIVE_INSPECT, action='begin-consent', operation=BOOT, redirect_port=41351)
+        request = q.request(json.dumps(drive_input(selector)).encode())
+        reply = json.dumps(drive_report('begin-consent', 'recovery-required')).encode() + b'\n'
+        cases = {
+            'matches': (observed, record, stat.S_IFREG | 0o755),
+            'changed-during-command': (observed, record, stat.S_IFREG | 0o755),
+            'other-firmware': (dict(observed, firmware='3.29.2.1'), record, stat.S_IFREG | 0o755),
+            'ambiguous-firmware': (dict(observed, firmware_conflict=True), record, stat.S_IFREG | 0o755),
+            'wrong-architecture': (observed, record.replace(b'A:armv7', b'A:aarch64'), stat.S_IFREG | 0o755),
+            'different-owner': (observed, record + b'\n' + record.replace(b'P:remarkable-buddies', b'P:other'), stat.S_IFREG | 0o755),
+            'path-unowned': (observed, record.replace(b'R:reader-buddy', b'R:other'), stat.S_IFREG | 0o755),
+            'symlink': (observed, record, stat.S_IFLNK | 0o777),
+        }
+        for case, (before, database, executable_mode) in cases.items():
+            with self.subTest(case=case):
+                transport, channel = self.channel(reply)
+                channel.eof_received, channel.closed = True, False
+                sftp = Mock()
+                sftp.normalize.return_value = shared.VELLUM_DATABASE
+                snapshots = [database, database.replace(b'V:0.80.0-r0', b'V:0.80.1-r0')
+                             if case == 'changed-during-command' else database]
+                sftp.open.side_effect = [io.BytesIO(snapshot) for snapshot in snapshots]
+                def lstat(path):
+                    if path == shared.VELLUM_EXTRA_LAYER:
+                        raise FileNotFoundError(path)
+                    mode = executable_mode if path == shared.RM1_MAINTENANCE else (
+                        stat.S_IFREG | 0o644 if path == shared.VELLUM_DATABASE else stat.S_IFDIR | 0o755)
+                    return Mock(st_mode=mode, st_size=len(database), st_mtime=1, st_uid=0, st_gid=0)
+                sftp.lstat.side_effect = lstat
+                with patch.object(shared, 'inspect', return_value=before.copy()), \
+                     patch('paramiko.SFTPClient.from_transport', return_value=sftp):
+                    if case == 'matches':
+                        result = q.execute(transport, request)
+                        self.assertEqual(base64.b64decode(result['_local_mode_raw']['stdout_base64']), reply)
+                        command = channel.exec_command.call_args.args[0]
+                        self.assertIn(shared.RM1_MAINTENANCE + ' --sync-mode-operation drive-credential', command)
+                        channel.sendall.assert_called_once_with(base64.b64decode(request['input_base64']))
+                    elif case == 'changed-during-command':
+                        with self.assertRaisesRegex(shared.Refusal, 'cable-lost'):
+                            q.execute(transport, request)
+                        channel.exec_command.assert_called_once()
+                    else:
+                        with self.assertRaises(shared.Refusal):
+                            q.execute(transport, request)
+                        channel.exec_command.assert_not_called()
 
     def test_drive_request_bounds_and_rejected_shape_precede_inspection(self):
         credential = drive_credential()

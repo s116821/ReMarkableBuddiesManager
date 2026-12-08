@@ -7,7 +7,7 @@ import sys
 import threading
 import time
 import wired_observer as shared
-from personalization_transport import COMMAND_PREFIX, confirm_executable, select_executable
+from personalization_transport import COMMAND_PREFIX, confirm_executable, select_backup_executable
 
 MAX_REQUEST = 24576
 MAX_RESPONSE = 16384
@@ -134,7 +134,8 @@ def execute(transport, v, deadline=None):
     remaining()
     if before['boot_id'] != v['boot_id']:
         raise shared.Refusal('cable-lost')
-    executable = select_executable(transport, before['service']['LoadState'], deadline=deadline)
+    selection = select_backup_executable(transport, before, deadline=deadline)
+    executable = selection[0]
     channel = transport.open_session(timeout=min(2, remaining()))
     output = bytearray()
     try:
@@ -169,7 +170,7 @@ def execute(transport, v, deadline=None):
             report_shape(report, v['selector'])
         status = 'reported' if report is not None else 'unsupported' if code in (2, 126, 127) else 'unavailable'
         remaining()
-        confirm_executable(transport, before, executable, deadline=deadline)
+        confirm_executable(transport, before, selection, deadline=deadline)
         remaining()
         before['_ordinary_restore_raw'] = {'status': status, 'stdout_base64': base64.b64encode(output).decode('ascii') if report is not None else None}
         return before
