@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {chromium, _electron as electron, expect} from '@playwright/test';
 import {identity} from './fixtures/isolated-backup-preferences.mjs';
+import {source as localArchive} from './fixtures/notebook-restore.mjs';
 import receipt from './fixtures/isolated-backup-actual/receipt.json' with {type: 'json'};
 import {tablet as firstConfigurationTablet} from './fixtures/first-configuration.mjs';
 
@@ -21,10 +22,17 @@ async function verifyTabletCatalogue(page, app) {
     const {WiredObserver} = require(path.join(host, 'observer.mjs'));
     const fixture = require(fixtures.backup).backupReadFixture(2, 'complete');
     const preferences = require(fixtures.preferences).hostFixture();
+    const {notebookFixture, replacementNotebookReport} = require(fixtures.restore);
+    const restore = notebookFixture({report: replacementNotebookReport});
+    globalThis.localReplacementFixture = restore;
     globalThis.tabletBackupFixture = fixture;
     globalThis.tabletBackupPreferences = preferences;
     WiredObserver.prototype.observe = fixture.observer.observe;
     WiredObserver.prototype.run = async function (action, request) {
+      if (action === 'ordinary-restore') {
+        restore.observer.lastObservation = this.lastObservation;
+        return restore.observer.run(action, request);
+      }
       if (action !== 'portable-configuration') return fixture.observer.run(action, request);
       const output = await preferences.f.observer.run(action, request);
       return {...output, observation: this.lastObservation};
@@ -33,7 +41,8 @@ async function verifyTabletCatalogue(page, app) {
     const filename = process.platform === 'win32' ? 'reader-buddy.exe' : 'reader-buddy';
     return app.isPackaged && require('node:fs').existsSync(path.join(host, 'buddy-oracle', filename));
   }, {backup: path.resolve('tests/fixtures/tablet-backup-read.mjs'),
-    preferences: path.resolve('tests/fixtures/portable-configuration.mjs')});
+    preferences: path.resolve('tests/fixtures/portable-configuration.mjs'),
+    restore: path.resolve('tests/fixtures/notebook-restore.mjs')});
 
   await readTabletFor(page, 'cloud');
   const button = name => page.getByRole('button', {name, exact: true});
@@ -95,6 +104,36 @@ async function verifyTabletCatalogue(page, app) {
   }
   await showPanel(page, 'cloud');
   await expect(selected).toHaveCount(hasOracle ? 0 : 1);
+  await app.evaluate(() => globalThis.tabletBackupFixture.setScenario('local'));
+  await scan.click();
+  await expect(status).toContainText('A new tablet cannot browse a previous tablet’s backup yet.');
+  await expect(revisions).toHaveCount(0);
+
+  await button('Restore an archive already on this tablet').click();
+  await expect(page.getByTestId('nav-backup-archives')).toHaveAttribute('aria-current', 'page');
+  await expect(page.locator('#archive-task')).toHaveValue('restore');
+  await expect(page.locator('#archive-family')).toHaveValue('notebook');
+  const field = page.getByLabel('Archive path on this tablet', {exact: true});
+  await field.fill(localArchive);
+  await button('Preview notebook restore').click();
+  const restoreStatus = page.getByTestId('notebook-restore-status');
+  await expect(restoreStatus).toContainText('connected replacement tablet');
+  await expect(field).toHaveValue('');
+  await expect(page.getByTestId('notebook-restore-preview')).toContainText('The tablet keeps its own identity');
+  const selectors = () => app.evaluate(() => globalThis.localReplacementFixture.calls.map(row => row.selector));
+  assert.deepEqual(await selectors(), ['prepare-notebook', 'prepare-replacement']);
+
+  await button('Confirm notebook restore').click();
+  await expect(restoreStatus).toContainText('restore result is unconfirmed');
+  await app.evaluate(() => { globalThis.localReplacementFixture.state.status = 'desired-generation-observed'; });
+  await button('Check this notebook restore').click();
+  await expect(restoreStatus).toContainText('expected data is on the tablet now');
+  assert.deepEqual(await selectors(), ['prepare-notebook', 'prepare-replacement', 'apply-replacement', 'status-replacement']);
+  assert.equal(await app.evaluate(() => {
+    const calls = globalThis.localReplacementFixture.calls;
+    return calls[2].input === calls[3].input;
+  }), true);
+  console.log('Existing notebook restore preview, Confirm and Status used the original version-3 intent');
   await disconnectFor(page, 'cloud');
   await expect(scan).toHaveCount(0);
   await expect(revisions).toHaveCount(0);

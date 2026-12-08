@@ -948,6 +948,12 @@ export class App implements OnDestroy {
   selectCloudBackup(reference: string) {
     if (this.canBrowseCloudBackups()) void this.cloudBackupController.select(reference);
   }
+  openArchiveRestore() {
+    this.chooseArchive('task', 'restore');
+    if (this.archiveFamily() === 'history') this.archiveFamily.set('notebook');
+    this.navigate('backup', 'archives');
+  }
+
   downloadCloudBackup() {
     if (this.canBrowseCloudBackups()) void this.cloudBackupController.download();
   }
