@@ -135,7 +135,7 @@ function requestContext(v) {
       'begin-consent': ['operation', 'expected_mode', 'redirect_port'],
       'finish-consent': ['operation', 'state', 'code'],
       'cancel-consent': ['operation'],
-      'check-connection': [],
+      'check-connection': Object.hasOwn(v, 'expected_mode') ? ['expected_mode'] : [],
     };
     exact(v, ['action', 'control_version', ...fields[action]]);
     check(v.control_version === 1);
@@ -237,7 +237,9 @@ function parseConsentReport(report, expected) {
     check(report.current === null && verified === false);
     return structuredClone(report);
   }
-  check((outcome === CONSENT_EVIDENCE[action] || action === 'check-connection' && outcome === 'not-connected') && verified === true);
+  const checkOutcome = action === 'check-connection' &&
+    (outcome === 'not-connected' || outcome === 'verified' && expected.expected_mode);
+  check((outcome === CONSENT_EVIDENCE[action] || checkOutcome) && verified === true);
   const current = parseTabletDriveOriginal(report.current);
   if (expected.expected_mode) check(isDeepStrictEqual(current.mode_token, expected.expected_mode));
   if (outcome === 'not-connected') check(current.slot.kind === 'absent');
