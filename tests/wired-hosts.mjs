@@ -111,7 +111,9 @@ try {
     const backupScan = await page.evaluate(() => window.managerHost.isolatedBackup({version:1,action:'scan'}));
     assert.equal(backupScan.status, 'scanning');
     const backupStatus = await page.evaluate(operation => window.managerHost.isolatedBackup({version:1,action:'status',operation}), backupScan.operation);
-    assert.equal(backupStatus.status, 'unavailable');
+    // The preceding Disconnect (or missing Windows configuration) leaves no
+    // current wired observation that could authorize a backup scan.
+    assert.equal(backupStatus.status, 'invalidated');
     assert.deepEqual(host.keys.sort(), ['basicSettings', 'cancel', 'capacitiesAuth', 'contract_version', 'conversationManagement', 'credentialReference', 'downloads', 'firstConfiguration', 'handwritingRecords', 'inspectConversations', 'inspectMemory', 'inspectOwned', 'inspectOwnedV3', 'inspectRuntime', 'inspectSavedConfiguration', 'inspectSavedMode', 'inspectSourceCache', 'isolatedBackup', 'isolatedRoot', 'kind', 'localModeChoice', 'memoryForget', 'memoryQuery', 'memorySettings', 'modelCredential', 'modelSettings', 'notebookArchive', 'notebookRestore', 'observe', 'ordinaryExport', 'ordinaryRestore', 'personalization', 'portableConfiguration', 'productSettings', 'researchSettings', 'selectedArchive', 'sharedPreferences', 'sourceCacheCleanup', 'storageInitialization', 'tabletDriveSetup', 'transport']);
     assert.equal(await page.evaluate(() => window.managerHost.tabletDriveSetup({action:'retained',path:'/unapproved'}).then(()=>'accepted',()=>'refused')),'refused');
     assert.equal(await page.evaluate(() => window.managerHost.tabletDriveSetup({action:'retained'},{}).then(()=>'accepted',()=>'refused')),'refused');

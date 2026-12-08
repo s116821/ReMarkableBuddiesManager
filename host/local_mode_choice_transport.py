@@ -340,11 +340,21 @@ def backup_read_request(body, budget_ms, *, download=False):
     value = parse(body, MAX_BACKUP_READ_INPUT)
     action = value.get('action') if isinstance(value, dict) else None
     fields = 'action budget_ms control_version expected_mode operation'
+    if isinstance(value, dict) and 'recovery' in value:
+        fields += ' recovery'
+        if action == 'discover':
+            exact(value['recovery'], '')
+        else:
+            exact(value['recovery'], 'source_reference')
+            if not digest(value['recovery']['source_reference']):
+                raise ValueError('backup source refused')
+    elif action == 'discover':
+        raise ValueError('backup recovery request missing')
     if download:
         if action != 'download' or not digest(value.get('revision')) or not digest(value.get('marker_sha256')):
             raise ValueError('backup transfer selection refused')
         fields += ' revision marker_sha256'
-    elif action == 'list':
+    elif action in ('list', 'discover'):
         if 'cursor' in value:
             fields += ' cursor'
             if not digest(value['cursor']):
@@ -382,7 +392,17 @@ def backup_read_report(report, expected):
     outcome = receipt.get('outcome') if isinstance(receipt, dict) else None
     fields = 'action operation outcome'
     if report['status'] == 'ok':
-        if expected['action'] == 'list' and outcome == 'listed':
+        if 'recovery' in expected:
+            recovery_receipts = {
+                'discover': ('recovery-sources', 'sources next_cursor'),
+                'list': ('recovery-listed', 'source revisions next_cursor'),
+                'select': ('recovery-selected', 'source revision origin marker_b64 data_backup portable_configuration'),
+            }
+            kind, members = recovery_receipts[expected['action']]
+            if outcome != kind:
+                raise ValueError('backup recovery outcome mismatch')
+            fields += ' ' + members
+        elif expected['action'] == 'list' and outcome == 'listed':
             fields += ' device backup epoch revisions next_cursor'
         elif expected['action'] == 'select' and outcome == 'selected':
             fields += ' device backup epoch revision marker_b64 data_backup portable_configuration'

@@ -158,6 +158,7 @@ app.whenReady().then(async () => {
     await import(pathToFileURL(path.join(hostRoot, 'isolated-backup-preferences.mjs')).href);
   const backupPreferences = new IsolatedBackupPreferences({
     composition: backupComposition, isolatedBackup, portable, observer: rawObserver, restore, notebookRestore,
+    replacementRestore: app.isPackaged,
   });
   const { CapacitiesConsent } = await import(pathToFileURL(path.join(hostRoot, 'capacities-consent.mjs')).href);
   const { CapacitiesTablet } = await import(pathToFileURL(path.join(hostRoot, 'capacities-tablet.mjs')).href);

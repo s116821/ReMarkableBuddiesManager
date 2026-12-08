@@ -165,7 +165,7 @@ export class App implements OnDestroy {
       this.clearSharedPrivateView();
       if (!this.sharedPreferences().busy) this.sharedPreferenceController.hide();
     }
-    if (this.isView('backup', 'cloud') || this.cloudPreferencesPreview) this.clearCloudBackups();
+    if (this.isView('backup', 'cloud') || this.cloudPreviewOpen) this.clearCloudBackups();
     if (this.isView('backup', 'setup') && !this.isolatedRoot().busy) this.clearIsolatedRoot();
     if ((this.isView('backup', 'setup') || this.isView('backup', 'mode')) &&
         !this.localModeChoice().busy && this.localModeChoice().view?.state === 'ready') this.localModeController.clear();
@@ -263,7 +263,7 @@ export class App implements OnDestroy {
   private readonly cloudBackupController = new IsolatedBackupController(
     request => this.host.isolatedBackup!(request), state => this.cloudBackup.set(state));
   readonly cloudBackup = signal(this.cloudBackupController.state);
-  private cloudPreferencesPreview = false;
+  private cloudPreviewOpen = false;
   private readonly tabletDriveController = new TabletDriveSetupController(
     request => this.host.tabletDriveSetup ? this.host.tabletDriveSetup(request) : Promise.reject(Error('Tablet Drive setup unavailable')),
     state => this.tabletDrive.set(state), target => {
@@ -1102,6 +1102,9 @@ export class App implements OnDestroy {
     catch { return this.cloudBackupController.clear('Read tablet state again before checking cloud backups.'); }
     if (this.connection().observation === tablet && this.canBrowseCloudBackups()) await this.cloudBackupController.scan();
   }
+  chooseCloudBackupSource(reference: string) {
+    if (this.canBrowseCloudBackups()) void this.cloudBackupController.chooseSource(reference);
+  }
   selectCloudBackup(reference: string) {
     if (this.canBrowseCloudBackups()) void this.cloudBackupController.select(reference);
   }
@@ -1118,16 +1121,37 @@ export class App implements OnDestroy {
     const target = this.connection().observation;
     if (!target || !this.canBrowseCloudBackups() || !this.cloudBackup().previewAvailable || !this.portableAvailable()) return;
     this.clearPortablePeers();
-    this.cloudPreferencesPreview = true;
+    this.cloudPreviewOpen = true;
     this.showLocation(resolveLocation('settings', 'preferences'));
-    const current = () => this.connection().observation === target && this.cloudPreferencesPreview &&
+    const current = () => this.connection().observation === target && this.cloudPreviewOpen &&
       this.isView('settings', 'preferences') && this.profile().savedConfigurationProbe;
     const pause = async () => { await this.connectionController.pauseObservation(); return current(); };
     await this.cloudBackupController.previewPreferences(target, pause, current,
       deadline => this.portableController.beginBackupPreview(target, deadline, () => this.clearCloudBackups()));
   }
+  canReviewReplacementBackup() {
+    return this.canBrowseCloudBackups() && this.cloudBackup().previewAvailable &&
+      this.cloudBackup().inspection?.replacement === true && !!this.host.notebookRestore &&
+      this.profile().inspection && !this.firstConfigurationBlocks() && !this.restoreBusy('notebook') &&
+      this.restoreState('notebook').retained.length < 8;
+  }
+  async reviewReplacementBackup() {
+    const target = this.connection().observation;
+    if (!target || !this.canReviewReplacementBackup()) return;
+    this.clearRestorePeers('notebook');
+    this.archiveTask.set('restore');
+    this.archiveFamily.set('notebook');
+    this.cloudPreviewOpen = true;
+    this.showLocation(resolveLocation('backup', 'archives'));
+    const current = () => this.connection().observation === target && this.cloudPreviewOpen &&
+      this.isView('backup', 'archives') && this.archiveTask() === 'restore' &&
+      this.archiveFamily() === 'notebook' && this.profile().inspection;
+    const pause = async () => { await this.connectionController.pauseObservation(); return current(); };
+    await this.cloudBackupController.previewRestore(target, pause, current,
+      deadline => this.restoreControllerFor('notebook').beginBackupPreview(target, deadline, () => this.clearCloudBackups()));
+  }
   clearCloudBackups() {
-    this.cloudPreferencesPreview = false;
+    this.cloudPreviewOpen = false;
     this.cloudBackupController.cancel();
   }
 

@@ -20,7 +20,7 @@ In **Export & restore**, choose **Restore an archive** and **Notebook data**. En
 
 Format 4 and compatible format 6 archives can restore to their original tablet. On a replacement tablet, the existing preview accepts a compatible data-only format 6 archive with empty, initialized Buddy storage in Local-only mode or with no saved mode. The replacement keeps its own identity and settings. Imported turns keep their authors, and new turns belong to the replacement tablet.
 
-Cloud browsing currently checks the backup provisioned by the connected tablet. Signing into Drive on a new tablet does not yet give Manager a way to find the previous tablet’s backup.
+For a previous tablet’s backup in Google Drive, use **Backup & sync → Cloud backups** on the wired replacement. Download and verify the selected revision, then choose **Preview backup data restore** to open the same notebook restore preview. [Find a previous tablet’s backup](drive-auth.md)
 
 The notebook flow has the same private-input clearing, deliberate confirmation and original-attempt checking described above. It keeps its own bounded in-memory attempts. Each reference belongs to one restore family. Both share the same maintenance lock with every other operation. Disconnect and observation changes invalidate previews, and closing the host disposes of private originals. Restore only changes Buddy-owned data on disk.
 

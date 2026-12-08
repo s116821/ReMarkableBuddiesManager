@@ -134,6 +134,48 @@ class Transport(unittest.TestCase):
             with self.assertRaises(ValueError):
                 q.execute(wrong, v)
 
+    def test_replacement_catalogue_and_stream_keep_the_original_read_selectors(self):
+        source = {'device': BOOT, 'backup': COLLECTION, 'reference': 'd' * 64}
+        revision = {'reference': 'e' * 64, 'marker_sha256': 'f' * 64}
+        expected = {'control_version': 1, 'operation': BOOT, 'expected_mode': ORIGINAL['expected'], 'budget_ms': 28000}
+        cases = [
+            ('discover', {}, {'outcome': 'recovery-sources', 'sources': [source], 'next_cursor': None}),
+            ('list', {'source_reference': source['reference']},
+             {'outcome': 'recovery-listed', 'source': source, 'revisions': [revision], 'next_cursor': None}),
+            ('select', {'source_reference': source['reference']},
+             {'outcome': 'recovery-selected', 'source': source, 'revision': revision, 'marker_b64': 'eA==',
+              'origin': {'actor': COLLECTION, 'generation': BOOT}, 'data_backup': {}, 'portable_configuration': {}}),
+        ]
+        for action, recovery, receipt in cases:
+            with self.subTest(action=action):
+                data = dict(expected, action=action, recovery=recovery)
+                if action == 'select':
+                    data['revision'] = revision['reference']
+                body = json.dumps(data).encode()
+                packet = dict(REQUEST, selector=q.BACKUP_READ, budget_ms=30000,
+                              input_base64=base64.b64encode(body).decode())
+                raw = json.dumps(dict(REPORT, operation=q.BACKUP_READ, status='ok', incomplete=False,
+                                      isolated_backup_read=dict(receipt, action=action, operation=BOOT))).encode() + b'\n'
+                transport, channel = self.channel(raw)
+                channel.eof_received = True
+                channel.closed = False
+                with patch.object(q.shared, 'inspect', return_value={'boot_id': BOOT}):
+                    result = q.execute(transport, q.request(json.dumps(packet).encode()))
+                channel.exec_command.assert_called_once_with(q.PREFIX + 'read-isolated-backup --sync-mode-input -')
+                channel.sendall.assert_called_once_with(body)
+                self.assertEqual(base64.b64decode(result['_local_mode_raw']['stdout_base64']), raw)
+                with self.assertRaises(ValueError):
+                    q.backup_read_request(json.dumps(dict(data, recovery={'provider_id': 'arbitrary'})).encode(), 30000)
+
+        body = {key: value for key, value in expected.items() if key != 'budget_ms'}
+        body.update(action='download', recovery={'source_reference': source['reference']},
+                    revision=revision['reference'], marker_sha256=revision['marker_sha256'])
+        value = {'connection_id': REQUEST['connection_id'], 'boot_id': BOOT, 'budget_ms': 30000, 'body': body}
+        self.assertEqual(transfer.controls(json.dumps(value).encode()), value)
+        body['recovery']['source_reference'] = 'arbitrary'
+        with self.assertRaises(ValueError):
+            transfer.controls(json.dumps(value).encode())
+
     def test_isolated_transfer_fixed_command_streams_only_the_bound_request(self):
         body = {'control_version': 1, 'operation': BOOT, 'action': 'download',
                 'expected_mode': ORIGINAL['expected'], 'revision': 'a' * 64, 'marker_sha256': 'd' * 64}
