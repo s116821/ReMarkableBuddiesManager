@@ -106,6 +106,7 @@ export function backupReadFixture(size = 2, corpusName = null) {
       if (scenario === 'authorization-required') return response({...base(request.selector, 'unavailable'),
         isolated_backup_read: {...bound, outcome: 'authorization-required'}});
       if (scenario === 'busy') return response(base(request.selector, 'busy'));
+      if (scenario === 'unavailable') return response(base(request.selector, 'unavailable'));
       let result;
       if (input.action === 'discover') {
         assert.ok(historical());
