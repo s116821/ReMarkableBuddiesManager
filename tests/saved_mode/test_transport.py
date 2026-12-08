@@ -19,7 +19,8 @@ sys.path.insert(0, str(root / 'host'))
 sys.path.insert(0, str(root / 'tests/wired'))
 import saved_mode_transport as q
 import wired_observer as o
-from test_observer import Peer, Files
+from test_observer import (BUDDY_LAUNCHER_QUERY, LauncherPeer, Files,
+                           RESIDENT_BUDDY, STANDALONE_BUDDY, command_sessions, launcher_observation)
 import paramiko
 from cryptography.hazmat.primitives.asymmetric import ed25519
 from cryptography.hazmat.primitives import serialization
@@ -32,6 +33,10 @@ CORPUS = json.loads((root/'tests/fixtures/main-b1-saved-mode-reports.json').read
 REPORT = (json.dumps(CORPUS['reports']['unconfigured.json'], separators=(',', ':'))+'\n').encode()
 
 
+def command_for(executable=STANDALONE_BUDDY):
+    return f'{q.COMMAND_PREFIX} {executable} --sync-mode-operation inspect'
+
+
 class Notice:
     def recv(self, _):
         time.sleep(.01)
@@ -40,15 +45,15 @@ class Notice:
         pass
 
 
-class ModePeer(Peer):
-    def __init__(self, code):
-        super().__init__()
+class ModePeer(LauncherPeer):
+    def __init__(self, code, executable=None):
+        super().__init__(executable)
         self.code, self.received = code, None
     def check_channel_exec_request(self, channel, command):
-        if command.decode() == o.COMMAND:
+        if command.decode() in (o.COMMAND, BUDDY_LAUNCHER_QUERY):
             return super().check_channel_exec_request(channel, command)
         self.commands.append(command.decode())
-        if command.decode() != q.COMMAND:
+        if command.decode() != command_for(self.executable or STANDALONE_BUDDY):
             return False
         def send():
             self.received = bytearray()
@@ -79,7 +84,7 @@ class Transport(unittest.TestCase):
         channel.exit_status_ready.return_value = True
         channel.recv_exit_status.return_value = code
         transport = Mock()
-        transport.open_session.return_value = channel
+        command_sessions(transport, channel)
         return transport, channel
 
     def test_exact_identity_only_request_and_inclusive_input_bound(self):
@@ -118,17 +123,17 @@ class Transport(unittest.TestCase):
         padded = REPORT[:-1]+b' '*(q.MAX_RESPONSE-len(REPORT))+b'\n'
         self.assertEqual(len(padded), q.MAX_RESPONSE)
         transport, channel = self.channel(padded)
-        with patch.object(q.shared, 'inspect', return_value={'boot_id': BOOT}):
+        with patch.object(q.shared, 'inspect', return_value=launcher_observation(BOOT)):
             self.assertEqual(q.execute(transport, REQUEST)['_saved_mode']['report'], CORPUS['reports']['unconfigured.json'])
         channel.shutdown_write.assert_called_once_with()
         channel.sendall.assert_not_called()
-        channel.exec_command.assert_called_once_with(q.COMMAND)
+        channel.exec_command.assert_called_once_with(command_for())
         channel.close.assert_called_once()
         for raw, code in [(b'x'*16385, 0), (b'{"status":0,"status":1}\n', 0), (b'\xff\n', 0),
                           (b'{}', 0), (b'{}\n{}\n', 0), (b'PRIVATE_OUTPUT_CANARY\n', 1)]:
             with self.subTest(code=code, size=len(raw)):
                 transport, channel = self.channel(raw, code)
-                with patch.object(q.shared, 'inspect', return_value={'boot_id': BOOT}):
+                with patch.object(q.shared, 'inspect', return_value=launcher_observation(BOOT)):
                     try:
                         value = q.execute(transport, REQUEST)
                         self.assertIsNone(value['_saved_mode']['report'])
@@ -139,22 +144,25 @@ class Transport(unittest.TestCase):
 
     def test_timeout_stderr_bound_and_post_identity_change_close_channel(self):
         transport, channel = self.channel(REPORT)
-        channel.recv_ready.return_value = False
-        channel.recv_ready.side_effect = None
+        clock = [0]
+        def expire_read():
+            clock[0] = 9
+            return False
+        channel.recv_ready.side_effect = expire_read
         channel.exit_status_ready.return_value = False
-        with patch.object(q.shared, 'inspect', return_value={'boot_id': BOOT}), patch.object(q.time, 'monotonic', side_effect=[0, 9]):
+        with patch.object(q.shared, 'inspect', return_value=launcher_observation(BOOT)), patch.object(q.time, 'monotonic', side_effect=lambda: clock[0]):
             with self.assertRaises(o.Refusal):
                 q.execute(transport, REQUEST)
         channel.close.assert_called_once()
         transport, channel = self.channel(REPORT)
         channel.recv_stderr_ready.return_value = True
         channel.recv_stderr.return_value = b'x'*16385
-        with patch.object(q.shared, 'inspect', return_value={'boot_id': BOOT}):
+        with patch.object(q.shared, 'inspect', return_value=launcher_observation(BOOT)):
             with self.assertRaises(ValueError):
                 q.execute(transport, REQUEST)
         channel.close.assert_called_once()
         transport, channel = self.channel(REPORT)
-        with patch.object(q.shared, 'inspect', side_effect=[{'boot_id': BOOT}, {'boot_id': 'changed'}]):
+        with patch.object(q.shared, 'inspect', side_effect=[launcher_observation(BOOT), {'boot_id': 'changed'}]):
             with self.assertRaises(o.Refusal):
                 q.execute(transport, REQUEST)
         channel.close.assert_called_once()
@@ -176,15 +184,15 @@ class Transport(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == 'linux', 'POSIX SSH peer, not native Windows USB qualification')
     def test_actual_ssh_peer_fixed_command_empty_stdin_and_capability_refusal(self):
-        for code in [0, 2, 127]:
-            with self.subTest(code=code), tempfile.TemporaryDirectory() as folder:
+        for code, executable in [(0, None), (0, RESIDENT_BUDDY), (2, None), (127, None)]:
+            with self.subTest(code=code, executable=executable), tempfile.TemporaryDirectory() as folder:
                 client_bytes, _ = fixed_fixture_key(bytes(range(32)))
                 _, hostkey = fixed_fixture_key(bytes([7])*32)
                 key_path = Path(folder)/'public-fixture-identity'
                 key_path.write_bytes(client_bytes)
                 key_path.chmod(0o600)
                 client, server = socket.socketpair()
-                peer = ModePeer(code)
+                peer = ModePeer(code, executable)
                 transport = paramiko.Transport(server)
                 transport.add_server_key(hostkey)
                 transport.set_subsystem_handler('sftp', paramiko.SFTPServer, Files)
@@ -193,9 +201,10 @@ class Transport(unittest.TestCase):
                     observed = o.observe({'host_key_sha256': o.fingerprint(hostkey), 'identity_file': str(key_path)},
                         snapshot=lambda _: BASELINE, dial=lambda _: client, notices=Notice(), expected_connection=IDENTITY,
                         inspection=lambda t: q.execute(t, REQUEST))
-                    self.assertEqual(peer.commands, [o.COMMAND, q.COMMAND, o.COMMAND])
+                    self.assertEqual(peer.commands, [o.COMMAND, BUDDY_LAUNCHER_QUERY,
+                        command_for(executable or STANDALONE_BUDDY), o.COMMAND, BUDDY_LAUNCHER_QUERY])
                     self.assertEqual(peer.received, b'')
-                    self.assertNotIn('--sync-mode-input', q.COMMAND)
+                    self.assertNotIn('--sync-mode-input', command_for(executable or STANDALONE_BUDDY))
                     self.assertNotIn('PRIVATE_STDERR_CANARY', json.dumps(observed))
                     mode = observed['_saved_mode']
                     self.assertEqual(mode['status'], 'reported' if code == 0 else 'unsupported')
