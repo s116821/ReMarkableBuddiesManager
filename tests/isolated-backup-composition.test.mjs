@@ -9,6 +9,7 @@ import {performance} from 'node:perf_hooks';
 import test from 'node:test';
 import {setTimeout as delay} from 'node:timers/promises';
 import {DriveAuth, DRIVE_SCOPE} from './fixtures/detached-drive-auth.mjs';
+import {fixtureBackupComposition} from './fixtures/detached-backup-read-port.mjs';
 import {createIsolatedBackupComposition} from '../host/isolated-backup-composition.mjs';
 import {createIsolatedBackupDrive, createQualifiedBackupReadFactory} from './fixtures/detached-backup-drive.mjs';
 import {IsolatedBackupStaging} from '../host/isolated-backup-staging.mjs';
@@ -156,7 +157,9 @@ function setup(t, {stageConfigured = true, hold = null, unavailable = false, unb
       };
     })),
   };
-  const composition = createIsolatedBackupComposition({...configuration, driveAuth: new DriveAuth(configuration)});
+  const frame = {object_count: bodies.length - 2,
+    payload_bytes: packageMarker.length + bodies.reduce((size, bytes) => size + bytes.length, 0)};
+  const composition = fixtureBackupComposition(configuration, new DriveAuth(configuration), frame);
   composition.driveAuth.oauth = () => ({setCredentials() {}, refreshAccessToken() { assert.fail('Unexpected refresh'); }});
   composition.driveAuth.account = async () => ({account: grant.account, tokens: grant.tokens});
   return {composition, events, captures, files, entered, drained, releaseEntered, releaseDone, store};
@@ -301,6 +304,20 @@ test('missing or non-exact namespace acceptance opens no Drive transport', async
       assert.equal(constructed, 0);
     });
   }
+});
+
+test('composition with no tablet port refuses a scan without using a former desktop account', async t => {
+  const driveAuth = {
+    openBackupRead() { assert.fail('Desktop account used'); },
+    dispose() { assert.fail('Desktop account retained'); },
+  };
+  const composition = createIsolatedBackupComposition({
+    hostRoot: path.resolve('synthetic-host'), stagingParent: path.dirname(stageRoot), driveAuth,
+  });
+  t.after(() => composition.dispose());
+  const host = composition.isolatedBackup;
+  assert.equal((await status(host, host.request(scan).operation)).status, 'unavailable');
+  assert.equal(composition.preferencesPreviewAvailable, false);
 });
 
 test('default composition is unbound and missing stage or verifier refuses before object reads', async t => {

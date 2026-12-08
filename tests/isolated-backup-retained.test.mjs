@@ -73,41 +73,21 @@ async function verifyRetainedReader(resourceRoot, verifier, python) {
   const preferencesName = 'portable-configuration.json';
   const original = new Map(await Promise.all(Object.keys(complete.files).map(async name =>
     [name, await readFile(path.join(corpus, complete.directory, name))])));
-  const root = {id: 'RetainedReaderRoot', backup: 'db766c9e-d346-41fd-aad4-17d754fd50c7'};
-  const objects = [...original].filter(([name]) => name !== markerName).map(([name, contents], index) => ({
-    contents,
-    metadata: {
-      id: 'RetainedReaderObject' + index, size: String(contents.length), spaces: ['appDataFolder'],
-      trashed: false, mimeType: 'application/octet-stream',
-      appProperties: {buddy_isolated: '1', kind: 'object', root: root.id, backup: root.backup,
-        sha256: complete.files[name].sha256},
-    },
-  }));
   const selectionController = new AbortController();
   const signal = selectionController.signal;
   const current = () => !signal.aborted;
-  const binding = {
-    isCurrent: current,
-    async checkCurrent(bounds) {
+  const frame = {object_count: [...original.keys()].filter(name => name.startsWith('data/objects/')).length,
+    payload_bytes: [...original.values()].reduce((size, contents) => size + contents.length, 0)};
+  async function transfer(bounds, consume) {
+    return consume(frame, async function* (ref) {
       signal.throwIfAborted();
       bounds.signal.throwIfAborted();
-    },
-    listObject({rootId, backup, sha256}) {
-      assert.deepEqual({id: rootId, backup}, root);
-      const files = objects.filter(object => object.metadata.appProperties.sha256 === sha256)
-        .map(object => object.metadata);
-      return Buffer.from(JSON.stringify({files, incompleteSearch: false}));
-    },
-    readObjectMetadata({id}) {
-      return Buffer.from(JSON.stringify(objects.find(object => object.metadata.id === id).metadata));
-    },
-    async *streamObject({id, sha256, signal}) {
-      signal.throwIfAborted();
-      const object = objects.find(object => object.metadata.id === id);
-      assert.equal(object.metadata.appProperties.sha256, sha256);
-      if (object.contents.length) yield object.contents;
-    },
-  };
+      const name = Object.keys(complete.files).find(name => complete.files[name].sha256 === ref.sha256);
+      assert.deepEqual(complete.files[name], ref);
+      const contents = original.get(name);
+      if (contents.length) yield contents;
+    });
+  }
   const parent = await mkdtemp(path.join(await realpath(os.tmpdir()), 'manager-retained-reader-'));
   const identity = await lstat(parent, {bigint: true});
   const staging = new IsolatedBackupStaging({python, parent, excludedRoots: [hostRoot, corpus]});
@@ -129,9 +109,9 @@ async function verifyRetainedReader(resourceRoot, verifier, python) {
     }
     const operation = hash('retained reader operation'), reference = hash('retained reader selection');
     const result = await reader.download({
-      operation, reference, current, binding,
+      operation, reference, current,
       selection: {
-        root, signal, marker: {id: 'RetainedReaderMarker', ...complete.files[markerName]},
+        reference, signal, transfer, marker: complete.files[markerName],
         markerBytes: original.get(markerName),
         components: {data: complete.files[dataName], preferences: complete.files[preferencesName]},
       },

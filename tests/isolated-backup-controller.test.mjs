@@ -1,3 +1,4 @@
+import {fixtureBackupReadPort} from './fixtures/detached-backup-read-port.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import test from 'node:test';
@@ -49,7 +50,7 @@ function syntheticHost(t, operations = {}) {
     readMarker: () => descriptor,
   };
   const host = new IsolatedBackupHost({
-    driveAuth: {openBackupRead: signal => ({status: 'qualified', signal, binding: reads})},
+    openTabletRead: fixtureBackupReadPort({openBackupRead: signal => ({status: 'qualified', signal, binding: reads})}),
     ...operations,
   });
   t.after(() => host.dispose());

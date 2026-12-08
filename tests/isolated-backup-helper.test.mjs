@@ -1,3 +1,4 @@
+import {fixtureBackupReadPort} from './fixtures/detached-backup-read-port.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash, randomUUID} from 'node:crypto';
@@ -179,7 +180,7 @@ async function open(t, {qualified = false, delayed = false, downloads, backupDra
     dispose() { driveDisposals++; authority.abort(); },
   };
   const observer = {generation: 0, cancel() {}, observe() { tabletCalls++; throw Error('Unexpected tablet access'); }};
-  const isolatedBackup = new IsolatedBackupHost({driveAuth, ...backupOperations});
+  const isolatedBackup = new IsolatedBackupHost({openTabletRead: fixtureBackupReadPort(driveAuth), ...backupOperations});
   const backupComposition = {isolatedBackup, async dispose() {
     const joined = isolatedBackup.dispose();
     driveAuth.dispose();
