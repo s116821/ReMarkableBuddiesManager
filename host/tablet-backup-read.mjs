@@ -4,7 +4,7 @@ import {MaintenanceIO} from './maintenance-io.mjs';
 import {localModeDigest as digest, parseLocalModeReport} from './local-mode-choice-protocol.mjs';
 import {validateResult} from './observation-protocol.mjs';
 import {BackupTransferFailure, receiveSelectedBackup} from './isolated-backup-transfer.mjs';
-import {markerComponents} from './isolated-backup-reader.mjs';
+import {markerComponents} from './isolated-backup-marker.mjs';
 import {strictJsonLine} from './strict-json.mjs';
 
 const SELECTOR = 'read-isolated-backup';

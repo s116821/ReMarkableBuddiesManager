@@ -40,6 +40,11 @@ DRIVE_ORIGINAL = {'config_sha256': 'b' * 64, 'credential_path_sha256': 'c' * 64,
                   'slot': {'kind': 'absent'}}
 DRIVE_INSPECT = {'control_version': 1, 'action': 'inspect', 'expected_mode': ORIGINAL['expected']}
 
+DRIVE_PRESENT = dict(DRIVE_ORIGINAL, slot={'kind': 'present', 'sha256': 'f' * 64,
+                     'metadata_sha256': 'e' * 64, 'binding_sha256': DRIVE_BINDING, 'collection': COLLECTION})
+DRIVE_REMOVE = {'control_version': 1, 'action': 'apply', 'operation': BOOT, 'original': DRIVE_PRESENT,
+                'change': {'kind': 'remove', 'collection': COLLECTION, 'binding_sha256': DRIVE_BINDING}}
+
 
 def drive_input(body):
     if isinstance(body, dict):
@@ -287,17 +292,12 @@ class Transport(unittest.TestCase):
                     transfer.execute(transport, admitted, time.monotonic() + 30, lambda _: None)
 
     def test_drive_opens_only_the_existing_fixed_selector_and_preserves_exact_bytes(self):
-        raw_credential = json.dumps(drive_credential()).encode()
-        raw_credential = raw_credential.ljust(48 * 1024, b' ')
-        raw_request = json.dumps(drive_apply(raw_credential), indent=2).encode().ljust(68 * 1024, b' ')
-        self.assertEqual(len(raw_request), 68 * 1024)
+        raw_request = json.dumps(DRIVE_REMOVE, indent=2).encode().ljust(q.MAX_DRIVE_INPUT, b' ')
         outbound = json.dumps(drive_input(raw_request)).encode()
         v = q.request(outbound)
         self.assertGreater(len(outbound), q.MAX_REQUEST)
         self.assertLessEqual(len(outbound), q.MAX_DRIVE_REQUEST)
-        current = dict(DRIVE_ORIGINAL, slot={'kind': 'present', 'sha256': hashlib.sha256(raw_credential).hexdigest(),
-            'metadata_sha256': 'e' * 64, 'binding_sha256': DRIVE_BINDING, 'collection': COLLECTION})
-        reply = json.dumps(drive_report('apply', 'verified', current)).encode().ljust(q.MAX_RESPONSE-1, b' ') + b'\n'
+        reply = json.dumps(drive_report('apply', 'verified', DRIVE_ORIGINAL)).encode().ljust(q.MAX_RESPONSE-1, b' ') + b'\n'
         transport, channel = self.channel(reply)
         channel.eof_received = True
         channel.closed = False
@@ -456,19 +456,18 @@ class Transport(unittest.TestCase):
                         channel.exec_command.assert_not_called()
 
     def test_drive_request_bounds_and_rejected_shape_precede_inspection(self):
-        credential = drive_credential()
-        raw = json.dumps(credential).encode()
+        create = drive_apply(drive_credential())
+        replace = dict(create, original=DRIVE_PRESENT, change=dict(create['change'], kind='replace'))
+        remove_with_credential = dict(DRIVE_REMOVE, change=dict(DRIVE_REMOVE['change'],
+                                      credential_b64=create['change']['credential_b64']))
         inspect = json.dumps(DRIVE_INSPECT).encode()
-        original = drive_apply(credential)
         invalid = (
-            drive_input(inspect.ljust(68 * 1024 + 1, b' ')),
-            drive_input(drive_apply(raw.ljust(48 * 1024 + 1, b' '))),
-            drive_input(drive_apply(b'{"credential_version":1,' + raw[1:])),
-            drive_input(drive_apply(dict(credential, scopes=['unexpected']))),
-            drive_input(drive_apply(dict(credential, expires_at=1))),
-            drive_input(drive_apply(dict(credential, refresh_token='unsafe\nvalue'))),
-            drive_input(dict(original, original=dict(DRIVE_ORIGINAL, mode={'kind': 'shared-group'}))),
-            drive_input(dict(original, change=dict(original['change'], binding_sha256='f'*64))),
+            drive_input(inspect.ljust(q.MAX_DRIVE_INPUT + 1, b' ')),
+            drive_input(create),
+            drive_input(replace),
+            drive_input(remove_with_credential),
+            drive_input(dict(DRIVE_REMOVE, original=DRIVE_ORIGINAL)),
+            drive_input(dict(DRIVE_REMOVE, change=dict(DRIVE_REMOVE['change'], binding_sha256='f' * 64))),
             drive_input(dict(DRIVE_INSPECT, control_version=1.0)),
             drive_input(dict(DRIVE_INSPECT, config_path='unexpected')),
             drive_input(b'{"control_version":1,"action":"inspect","action":"apply"}'),
@@ -483,8 +482,11 @@ class Transport(unittest.TestCase):
             with self.assertRaises(ValueError):
                 q.request(raw_old)
         with patch.object(q.shared, 'inspect') as inspect_call:
-            with self.assertRaises(ValueError):
-                q.execute(Mock(), invalid[0])
+            for packet in invalid[:4]:
+                transport = Mock()
+                with self.assertRaises(ValueError):
+                    q.execute(transport, packet)
+                transport.open_session.assert_not_called()
         inspect_call.assert_not_called()
 
     def test_drive_receipts_require_eof_exit_and_same_mode_context(self):

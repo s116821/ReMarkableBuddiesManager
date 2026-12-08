@@ -11,7 +11,7 @@ import {setup,id,identity,view} from './fixtures/isolated-root.mjs';
 async function open(t,s){
  const root=await mkdtemp(path.join(os.tmpdir(),'manager-isolated-root-'));
  await writeFile(path.join(root,'index.html'),'<main>fixture</main>');t.after(()=>rm(root,{recursive:true,force:true}));
- const helper=await startHelper({root,observer:s.observer,isolatedRootStore:s.store,driveAuth:{dispose(){}}});t.after(()=>helper.close());
+ const helper=await startHelper({root,observer:s.observer,isolatedRootStore:s.store});t.after(()=>helper.close());
  const page=await fetch(helper.origin+'/preview/');
  const headers={Origin:helper.origin,Cookie:page.headers.get('set-cookie').split(';')[0],'Content-Type':'application/json'};
  const send=(q,route='/manager-isolated-root',override=headers)=>fetch(helper.origin+route,{method:'POST',headers:override,

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {
-  parseTabletDriveOriginal, parseTabletDriveRequest, parseTabletDriveReport, tabletDriveBindingDigest
+  parseTabletDriveOriginal, parseTabletDriveRequest, parseTabletDriveReport
 } from '../host/tablet-drive-credential-protocol.mjs';
 
 const actor = '11111111-1111-4111-8111-111111111111';
@@ -34,38 +34,30 @@ const response = (action, outcome, current = null) => ({report_version: 1, actio
 const frame = v => Buffer.from(JSON.stringify(v) + '\n');
 const refused = /Tablet Drive credential protocol refused/;
 
-test('private original and request preserve Buddy mode and token, with the shared tuple binding', () => {
-  assert.equal(tabletDriveBindingDigest(credential), binding);
+const removal = {...create, original: {...original, slot: installed},
+  change: {kind: 'remove', collection, binding_sha256: binding}};
+const legacyReplace = {...create, original: {...original, slot: installed},
+  change: {...create.change, kind: 'replace'}};
+
+test('accepts inspection, bound removal and historical redacted readback', () => {
   assert.deepEqual(parseTabletDriveOriginal(original), original);
   assert.deepEqual(parseTabletDriveRequest(frame(inspect)), inspect);
-  assert.deepEqual(parseTabletDriveRequest(create), create);
-  const isolated = {...original, mode: {kind: 'isolated-backup', backup: epoch, binding_sha256: binding}};
-  assert.deepEqual(parseTabletDriveRequest({...create, original: isolated}).original, isolated);
-  const replacing = {...create, original: {...isolated, slot: {...installed, sha256: '1'.repeat(64)}},
-    change: {...create.change, kind: 'replace'}};
-  assert.deepEqual(parseTabletDriveRequest(replacing), replacing);
-  const removal = {...replacing, change: {kind: 'remove', collection, binding_sha256: binding}};
-  assert.deepEqual(parseTabletDriveReport(response('apply', 'verified', isolated), removal).current, isolated);
+  assert.deepEqual(parseTabletDriveRequest(removal), removal);
+  assert.deepEqual(parseTabletDriveRequest(readback), readback);
+  const afterRemoval = response('apply', 'verified', original);
+  assert.deepEqual(parseTabletDriveReport(afterRemoval, removal), afterRemoval);
 });
 
-test('refuses noncanonical, cross-binding, wrong revision, or malformed credential input', () => {
-  const withCredential = raw => ({...create, change: {...create.change, credential_b64: Buffer.from(raw).toString('base64')}});
+test('refuses credential injection, malformed input and mismatched bindings', () => {
   for (const request of [
+    create, legacyReplace,
+    {...removal, change: {...removal.change, credential_b64}},
+    {...removal, original},
+    {...removal, original: {...removal.original, mode: {kind: 'shared-group'}}},
+    {...removal, change: {...removal.change, binding_sha256: 'f'.repeat(64)}},
     {...inspect, expected_mode: {...mode_token, actor: actor + '\n'}},
-    {...create, original: {...original, mode: {kind: 'shared-group'}}},
-    {...create, change: {...create.change, kind: 'replace'}},
-    {...create, original: {...original, slot: installed}},
-    {...create, original: {...original, mode: {kind: 'isolated-backup', backup: epoch, binding_sha256: '2'.repeat(64)}}},
-    {...create, change: {...create.change, credential_b64: credential_b64 + '\n'}},
-    {...create, change: {...create.change, binding_sha256: binding + '\n'}},
-    withCredential(JSON.stringify({...credential, scopes: ['unexpected']})),
-    withCredential(JSON.stringify({...credential, refresh_token: 'synthetic \n token'})),
-    withCredential(JSON.stringify({...credential, collection: device})),
-    withCredential(JSON.stringify({...credential, extra: 1})),
-    withCredential('{"credential_version":1,' + bytes.toString().slice(1)),
-    withCredential(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), bytes])),
-    withCredential(Buffer.alloc(48 * 1024 + 1, 0x20)),
     {...readback, desired: absent},
+    {...readback, desired: {...desired, credential_b64}},
     {...readback, original: {...original, slot: installed}}
   ]) assert.throws(() => parseTabletDriveRequest(request), refused);
   assert.throws(() => parseTabletDriveRequest(Buffer.from('{"action":"inspect","action":"readback"}')), refused);
@@ -74,39 +66,40 @@ test('refuses noncanonical, cross-binding, wrong revision, or malformed credenti
 
 test('accepts only action, operation, custody and revision matched evidence', () => {
   const current = {...original, slot: installed};
-  const good = response('apply', 'verified', current);
-  assert.deepEqual(parseTabletDriveReport(frame(good), create), good);
+  const removed = original;
+  const good = response('apply', 'verified', removed);
+  assert.deepEqual(parseTabletDriveReport(frame(good), removal), good);
   assert.deepEqual(parseTabletDriveReport(response('inspect', 'observed', original), inspect).current, original);
   assert.deepEqual(parseTabletDriveReport(response('readback', 'desired-state-observed', current), readback).current, current);
   assert.deepEqual(parseTabletDriveReport(response('readback', 'original-state-observed', original), readback).current, original);
   for (const changed of [
     {...good, operation: epoch}, {...good, action: 'inspect'}, {...good, disk_readback_verified: false},
-    {...good, current: {...current, device: actor}}, {...good, current: {...current, epoch: actor}},
-    {...good, current: {...current, parent_identity_sha256: '1'.repeat(64)}},
-    {...good, current: {...current, mode_token: {...mode_token, sha256: '1'.repeat(64)}}},
-    {...good, current: {...current, slot: {...installed, sha256: '1'.repeat(64)}}},
-    {...good, current: {...current, slot: {...installed, credential_b64}}},
+    {...good, current: {...removed, device: actor}}, {...good, current: {...removed, epoch: actor}},
+    {...good, current: {...removed, parent_identity_sha256: '1'.repeat(64)}},
+    {...good, current: {...removed, mode_token: {...mode_token, sha256: '1'.repeat(64)}}},
+    {...good, current: {...removed, slot: {...installed, sha256: '1'.repeat(64)}}},
+    {...good, current: {...removed, slot: {...installed, credential_b64}}},
     {...good, credential_b64}
-  ]) assert.throws(() => parseTabletDriveReport(changed, create), refused);
+  ]) assert.throws(() => parseTabletDriveReport(changed, removal), refused);
   assert.throws(() => parseTabletDriveReport(response('inspect', 'observed', {...original,
     mode_token: {...mode_token, actor: device}}), inspect), refused);
   assert.throws(() => parseTabletDriveReport(response('readback', 'original-state-observed', current), readback), refused);
 });
 
 test('supports sanitized refusals and rejects false evidence and incomplete frames', () => {
-  const refusals = [[null, 'invalid-input', create], [null, 'unsupported', inspect],
-    ['apply', 'busy', create], ['apply', 'outcome-unknown', create], ['readback', 'unresolved', readback]];
+  const refusals = [[null, 'invalid-input', removal], [null, 'unsupported', inspect],
+    ['apply', 'busy', removal], ['apply', 'outcome-unknown', removal], ['readback', 'unresolved', readback]];
   for (const [action, outcome, request] of refusals) {
     assert.deepEqual(parseTabletDriveReport(response(action, outcome), request), response(action, outcome));
   }
   for (const v of [response(null, 'busy'), response('apply', 'outcome-unknown', original),
     response('apply', 'unresolved'), response('apply', 'verified')]) {
-    assert.throws(() => parseTabletDriveReport(v, create), refused);
+    assert.throws(() => parseTabletDriveReport(v, removal), refused);
   }
-  const valid = frame(response('apply', 'verified', {...original, slot: installed}));
+  const valid = frame(response('apply', 'verified', original));
   for (const raw of [valid.subarray(0, -1), Buffer.concat([valid, valid]), Buffer.alloc(16 * 1024 + 1),
     Buffer.from('{"report_version":1,"report_version":1}' + '\n'), Buffer.from([0xff, 10])]) {
-    assert.throws(() => parseTabletDriveReport(raw, create), refused);
+    assert.throws(() => parseTabletDriveReport(raw, removal), refused);
   }
 });
 

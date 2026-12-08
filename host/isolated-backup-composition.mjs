@@ -8,10 +8,10 @@ import {IsolatedBackupVerifier} from './isolated-backup-verifier.mjs';
 // Only packaged host entry points provide the installed oracle and its private
 // staging parent. The connected tablet owns provider qualification and reads.
 export function createIsolatedBackupComposition({hostRoot, store = new DriveStore(),
-  driveAuth, openTabletRead, stagingParent = null, excludedRoots = []}) {
-  const coordinator = (driveAuth || openTabletRead) && stagingParent ? new IsolatedBackupDownload({
+  openTabletRead, stagingParent = null, excludedRoots = []}) {
+  const coordinator = openTabletRead && stagingParent ? new IsolatedBackupDownload({
     staging: new IsolatedBackupStaging({python: store.python, parent: stagingParent,
-      excludedRoots: [store.root, ...excludedRoots], createParent: !!openTabletRead}),
+      excludedRoots: [store.root, ...excludedRoots], createParent: true}),
     verifier: new IsolatedBackupVerifier({resourceRoot: path.join(hostRoot, 'buddy-oracle'), python: store.python}),
   }) : null;
   let closing;
@@ -22,7 +22,7 @@ export function createIsolatedBackupComposition({hostRoot, store = new DriveStor
     if (!coordinator) return {status: 'unavailable', inspection: null, cleanupPending: false};
     return coordinator.download(capture);
   }
-  const isolatedBackup = new IsolatedBackupHost({driveAuth, openTabletRead, downloadSelection,
+  const isolatedBackup = new IsolatedBackupHost({openTabletRead, downloadSelection,
     releaseSelection: (operation, reference) => coordinator?.release(operation, reference)});
 
   const sourceHandoff = (operation, reference, current) => async (consume, signal) => {
@@ -51,7 +51,6 @@ export function createIsolatedBackupComposition({hostRoot, store = new DriveStor
 
   return Object.freeze({
     store,
-    driveAuth,
     isolatedBackup,
     downloadSelection,
     async prepareRestore(operation, reference, {restore, target, stageDestination, invocation, signal, current, releaseAttempt}) {
@@ -78,11 +77,11 @@ export function createIsolatedBackupComposition({hostRoot, store = new DriveStor
       if (!closing) {
         const completion = Promise.withResolvers();
         closing = completion.promise;
-        Promise.allSettled([isolatedBackup.dispose(), driveAuth?.dispose(), coordinator?.dispose()])
+        Promise.allSettled([isolatedBackup.dispose(), coordinator?.dispose()])
           .then(results => {
             const failed = results.find(result => result.status === 'rejected');
             if (failed) completion.reject(failed.reason);
-            else completion.resolve(results[2].value);
+            else completion.resolve(results[1].value);
           });
       }
       return closing;

@@ -143,10 +143,7 @@ async function exercise(page, set, calls, {
 }
 
 const f = fixture();
-const helper = await startHelper({root, observer: f.observer, driveAuth: {
-  dispose() {}, status: async () => ({contract_version: 1, status: 'unconfigured', account: null,
-    checkedAt: null, error: null, authorizationId: null, backupReady: false})
-}, downloads: {dispose() {}, request: async () => { throw Error('Unavailable in fixture'); }}});
+const helper = await startHelper({root, observer: f.observer, downloads: {dispose() {}, request: async () => { throw Error('Unavailable in fixture'); }}});
 const browser = await chromium.launch();
 try {
   const context = await browser.newContext();

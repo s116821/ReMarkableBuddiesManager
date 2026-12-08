@@ -1,3 +1,4 @@
+import {fixtureBackupReadPort} from './fixtures/detached-backup-read-port.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import test from 'node:test';
@@ -72,7 +73,7 @@ function fixture(t, {qualified = true, bindingPresent = true, tokenLifetime = 90
     return {account: structuredClone(grant.account),
       tokens: {...grant.tokens, expiry_date: Date.now() + tokenLifetime}};
   };
-  const host = new IsolatedBackupHost({driveAuth: auth});
+  const host = new IsolatedBackupHost({openTabletRead: fixtureBackupReadPort(auth)});
   t.after(() => Promise.all([host.dispose(), auth.dispose()]));
   return {
     auth, host, writes, provider, factories, reads, store,
@@ -341,7 +342,7 @@ test('host disposal revokes a retained marker and process restarts cannot recove
   const inspected = await settle(f.host, f.host.request(scan).operation);
   const selected = await settle(f.host, f.host.request(select(inspected.operation, inspected.backups[0].revisions[0].reference)).operation);
   const privateValue = f.host.readSelection(selected.operation, selected.selection.reference);
-  const restarted = new IsolatedBackupHost({driveAuth: f.auth});
+  const restarted = new IsolatedBackupHost({openTabletRead: fixtureBackupReadPort(f.auth)});
   assert.equal(restarted.request(status(selected.operation)).status, 'invalidated');
   restarted.dispose();
   f.host.dispose();
@@ -393,9 +394,9 @@ test('private download context retains the selected marker and original binding 
   assert.equal(f.host.captureDownload(operation, 'f'.repeat(64)), null);
   const context = f.host.captureDownload(operation, reference);
   assert.equal(context.current(), true);
-  assert.equal(context.binding.isCurrent(), true);
   assert.deepEqual(context.selection.markerBytes, markerBytes);
-  assert.equal(typeof context.binding.streamObject, 'function');
+  assert.equal(context.selection.reference, reference);
+  assert.equal(Object.hasOwn(context, 'binding'), false);
   assert.equal(f.factories.length, 1);
   // Starting another scan cannot revive this original marker context.
   await settle(f.host, f.host.request(scan).operation);

@@ -1,5 +1,4 @@
 import {randomBytes} from 'node:crypto';
-import {IsolatedBackupReader} from './isolated-backup-reader.mjs';
 import {parseIsolatedBackupRequest, parseIsolatedBackupResult} from './isolated-backup-protocol.mjs';
 
 const reply = (status, operation = null, backups = [], selection = null) => ({
@@ -10,7 +9,6 @@ const downloadReply = (operation, status, inspection = null, cleanupPending = fa
 });
 
 export class IsolatedBackupHost {
-  #driveAuth;
   #openTabletRead;
   #session = null;
   #scan = null;
@@ -23,8 +21,7 @@ export class IsolatedBackupHost {
   #pending = new Set();
   #disposal;
 
-  constructor({driveAuth, openTabletRead, downloadSelection, releaseSelection}) {
-    this.#driveAuth = driveAuth;
+  constructor({openTabletRead, downloadSelection, releaseSelection}) {
     this.#openTabletRead = openTabletRead;
     this.#downloadSelection = downloadSelection;
     this.#releaseSelection = releaseSelection;
@@ -40,7 +37,6 @@ export class IsolatedBackupHost {
     const session = this.#session;
     this.#session = null;
     if (session) {
-      session.authority?.removeEventListener('abort', session.invalidate);
       this.#join(session.reader.dispose());
       session.controller.abort();
     }
@@ -208,27 +204,11 @@ export class IsolatedBackupHost {
   }
 
   async #inspect(attempt) {
-    if (this.#openTabletRead) {
-      const opened = this.#openTabletRead(attempt.controller.signal);
-      if (opened.status !== 'qualified') return reply(opened.status, attempt.id);
-      this.#session = {reader: opened.reader, current: opened.current, controller: attempt.controller};
-      const scan = await opened.reader.inspect();
-      return reply(scan.status, attempt.id, scan.backups);
-    }
-    const opened = this.#driveAuth?.openBackupRead(attempt.controller.signal) ?? {status: 'unavailable'};
+    const opened = this.#openTabletRead?.(attempt.controller.signal);
+    if (!opened) return reply('unavailable', attempt.id);
     if (opened.status !== 'qualified') return reply(opened.status, attempt.id);
-    const {binding, signal: authority} = opened;
-    const reader = new IsolatedBackupReader({binding});
-    const session = {reader, binding, authority, current: () => binding.isCurrent(), controller: attempt.controller, invalidate: () => {
-      if (this.#session === session) this.#clear();
-    }};
-    this.#session = session;
-    authority.addEventListener('abort', session.invalidate, {once: true});
-    if (authority.aborted) {
-      this.#clear();
-      return reply('invalidated', attempt.id);
-    }
-    const scan = await reader.inspect();
+    this.#session = {reader: opened.reader, current: opened.current, controller: attempt.controller};
+    const scan = await opened.reader.inspect();
     return reply(scan.status, attempt.id, scan.backups);
   }
 
@@ -267,20 +247,19 @@ export class IsolatedBackupHost {
     return true;
   }
 
-  // Host-only: download reuses both the original selection and its protected
-  // read binding. No additional factory call, grant or marker is admitted.
+  // Host-only: download reuses the original selection and its wired session.
   captureDownload(operation, reference) {
     const selection = this.readSelection(operation, reference);
     if (!selection) return null;
     const session = this.#session, selected = this.#selection;
-    return Object.freeze({operation, reference, selection, binding: session.binding, current: () => {
+    return Object.freeze({operation, reference, selection, current: () => {
       return !this.#disposed && this.#session === session && this.#selection === selected &&
-        selected.status === 'selected' && !selection.signal.aborted && !session.authority?.aborted &&
+        selected.status === 'selected' && !selection.signal.aborted &&
         session.current() && session.reader.isSelectionCurrent(reference);
     }});
   }
 
-  // A new browser document drops the old view without replacing the auth owner.
+  // A new browser document drops the old wired view.
   invalidate() {
     this.#clear();
   }

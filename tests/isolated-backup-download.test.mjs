@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import path from 'node:path';
 import test from 'node:test';
+import {fixtureProviderTransfer} from './fixtures/detached-backup-read-port.mjs';
 import {IsolatedBackupDownload} from '../host/isolated-backup-download.mjs';
 
 // Source-derived synthetic frames and memory staging. Neither filesystem
@@ -34,12 +35,10 @@ function fixture({
     spaces: ['appDataFolder'], mimeType: 'application/octet-stream', trashed: false,
     appProperties: {buddy_isolated: '1', kind: 'object', root: root.id, backup: root.backup, sha256: ref.sha256}}));
   const controller = new AbortController();
-  const selection = {root, marker: {id: 'PrivateMarker', ...objectRef(markerBytes)}, components, markerBytes, signal: controller.signal};
+  const selection = {reference, root, marker: {id: 'PrivateMarker', ...objectRef(markerBytes)}, components, markerBytes, signal: controller.signal};
   let current = true, now = 0;
   const calls = [], events = [], staged = new Map();
   const binding = {
-    isCurrent: () => current,
-    async checkCurrent() { if (!current) throw new Error('Original authority changed'); },
     async listObject(q) {
       calls.push(['list', q]);
       return json({files: metadata.filter(item => item.appProperties.sha256 === q.sha256), incompleteSearch: false});
@@ -97,8 +96,11 @@ function fixture({
     },
   };
   const worker = new IsolatedBackupDownload({staging, verifier, now: () => now});
-  const args = {operation, reference, selection, current: () => current, binding};
-  return {args, worker, calls, events, staged, staging, stage, verifier, report, controller,
+  const frame = {object_count: manifest.objects.length, payload_bytes: data.length + prefs.length + markerBytes.length +
+    manifest.objects.reduce((size, member) => size + member.bytes, 0)};
+  selection.transfer = fixtureProviderTransfer(selection, binding, frame);
+  const args = {operation, reference, selection, current: () => current};
+  return {args, worker, calls, events, staged, staging, stage, verifier, report, controller, binding,
     expire() { controller.abort(); }, change() { current = false; }, advance(ms) { now += ms; },
     read: name => Buffer.concat(staged.get(name)), run: () => worker.download(args)};
 }
@@ -200,10 +202,10 @@ test('unknown create rollback remains a cleanup warning without a stage or clean
   assert.equal(attempts, 1);
 });
 
-test('asynchronous original authority refusal occurs before staging or provider admission', async () => {
+test('a disappeared wired selection refuses before staging or member admission', async () => {
   const f = fixture();
-  f.args.binding.checkCurrent = async () => { throw new Error('Original authority unavailable'); };
-  assert.equal((await f.run()).status, 'unavailable');
+  f.change();
+  assert.equal((await f.run()).status, 'invalidated');
   assert.deepEqual(f.calls, []);
   assert.equal(f.events.includes('create'), false);
   assert.equal(f.events.includes('verify'), false);
@@ -212,22 +214,21 @@ test('asynchronous original authority refusal occurs before staging or provider 
 test('external authority changes during local readiness or verification cannot yield a verified stage', async () => {
   for (const phase of ['readiness', 'create', 'before-verifier', 'verifier', 'membership']) {
     const f = fixture();
-    let original = true, membership = 0;
-    f.args.binding.checkCurrent = async () => { if (!original) throw Error('Protected records changed'); };
-    if (phase === 'readiness') f.verifier.available = async () => { original = false; return true; };
+    let membership = 0;
+    if (phase === 'readiness') f.verifier.available = async () => { f.change(); return true; };
     if (phase === 'create') {
       const create = f.staging.create;
-      f.staging.create = async (...args) => { const stage = await create(...args); original = false; return stage; };
+      f.staging.create = async (...args) => { const stage = await create(...args); f.change(); return stage; };
     }
     if (phase === 'verifier') {
       const verify = f.verifier.verify;
-      f.verifier.verify = async (...args) => { const result = await verify(...args); original = false; return result; };
+      f.verifier.verify = async (...args) => { const result = await verify(...args); f.change(); return result; };
     }
     if (phase === 'before-verifier' || phase === 'membership') {
       const assertOwned = f.stage.assertOwned;
       f.stage.assertOwned = async (...args) => {
         const owned = await assertOwned(...args);
-        if (++membership === (phase === 'before-verifier' ? 1 : 2)) original = false;
+        if (++membership === (phase === 'before-verifier' ? 1 : 2)) f.change();
         return owned;
       };
     }
@@ -244,14 +245,13 @@ test('external authority changes during local readiness or verification cannot y
 test('handoff checks protected authority before and after the joined recipient', async () => {
   for (const phase of ['before', 'membership', 'during']) {
     const f = fixture();
-    let original = true, consumed = 0;
-    f.args.binding.checkCurrent = async () => { if (!original) throw Error('Protected records changed'); };
+    let consumed = 0;
     assert.equal((await f.run()).status, 'verified');
-    if (phase === 'before') original = false;
-    if (phase === 'membership') f.stage.assertOwned = async () => { original = false; return true; };
+    if (phase === 'before') f.change();
+    if (phase === 'membership') f.stage.assertOwned = async () => { f.change(); return true; };
     const result = await f.worker.handoff(operation, reference, async () => {
       consumed++;
-      original = false;
+      f.change();
     });
     assert.notEqual(result.status, 'handed-off', phase);
     assert.equal(consumed, phase === 'during' ? 1 : 0, phase);
@@ -277,7 +277,7 @@ test('closed ordinary inventory and aggregate/disk refusal precede content downl
   }
   const large = fixture({mockBytes: [1, 2, 3].map(n => ({bytes: 200 * MiB, sha256: String(n).repeat(64)}))});
   assert.equal((await large.run()).status, 'incomplete');
-  assert.equal(large.calls.filter(([method]) => method === 'stream').length, 1);
+  assert.equal(large.calls.filter(([method]) => method === 'stream').length, 0);
   const disk = fixture({free: target => target ? 256 * MiB : FREE});
   assert.equal((await disk.run()).status, 'insufficient-space');
   assert.equal(disk.calls.filter(([method]) => method === 'stream').length, 1);
@@ -299,8 +299,8 @@ test('inventory rejects decimal version and lengths even when JSON.parse rounds 
 test('object lookup completes pagination and refuses duplicate, incomplete and substituted metadata', async () => {
   for (const outcome of ['healthy', 'duplicate', 'incomplete', 'repeated-token', 'wrong-id', 'wrong-size']) {
     const f = fixture();
-    const list = f.args.binding.listObject, meta = f.args.binding.readObjectMetadata;
-    f.args.binding.listObject = async query => {
+    const list = f.binding.listObject, meta = f.binding.readObjectMetadata;
+    f.binding.listObject = async query => {
       const page = JSON.parse(await list(query));
       if (outcome === 'duplicate') page.files.push(page.files[0]);
       if (outcome === 'incomplete') page.incompleteSearch = true;
@@ -308,7 +308,7 @@ test('object lookup completes pagination and refuses duplicate, incomplete and s
       if (outcome === 'healthy' && !query.pageToken) return json({...page, files: [], nextPageToken: 'page-2'});
       return json(page);
     };
-    f.args.binding.readObjectMetadata = async q => {
+    f.binding.readObjectMetadata = async q => {
       const value = JSON.parse(await meta(q));
       if (outcome === 'wrong-id') value.id = 'Replacement';
       if (outcome === 'wrong-size') value.size = '0';
@@ -324,12 +324,12 @@ test('object lookup completes pagination and refuses duplicate, incomplete and s
 test('metadata and call ceilings are shared across provider pagination', async () => {
   const bytes = fixture();
   const first = json({files: [], incompleteSearch: false, nextPageToken: 'next'});
-  bytes.args.binding.listObject = async q => q.pageToken ? Buffer.alloc(4, ' ') :
+  bytes.binding.listObject = async q => q.pageToken ? Buffer.alloc(4, ' ') :
     Buffer.concat([first, Buffer.alloc(q.maxBytes - first.length - 3, ' ')]);
   assert.equal((await bytes.run()).status, 'incomplete');
   const calls = fixture();
   let count = 0;
-  calls.args.binding.listObject = async () => json({files: [], incompleteSearch: false, nextPageToken: String(++count)});
+  calls.binding.listObject = async () => json({files: [], incompleteSearch: false, nextPageToken: String(++count)});
   assert.equal((await calls.run()).status, 'incomplete');
   assert.equal(count, 16384);
 });
@@ -337,7 +337,7 @@ test('metadata and call ceilings are shared across provider pagination', async (
 test('stream exact EOF, length and original hash are required', async () => {
   for (const scenario of ['short', 'long', 'corrupt', 'extra-after-exact']) {
     const f = fixture();
-    f.args.binding.streamObject = async function* () {
+    f.binding.streamObject = async function* () {
       const expected = json({format: 1, manifests: [{}], objects: [objectRef(Buffer.alloc(0)), objectRef(Buffer.from('synthetic-object'))],
         complete_media: false, config_snapshot: null});
       if (scenario === 'short') yield expected.subarray(1);
@@ -353,7 +353,7 @@ test('stream exact EOF, length and original hash are required', async () => {
 
 test('bad chunk aborts the producer before joining iterator teardown', async () => {
   const f = fixture();
-  f.args.binding.streamObject = async function* ({signal}) {
+  f.binding.streamObject = async function* ({signal}) {
     try { yield Buffer.alloc(65537); }
     finally {
       assert.equal(signal.aborted, true);
@@ -369,7 +369,7 @@ test('selection expiry/authority changes stop current read and cleanup follows j
   for (const action of ['expire', 'change', 'deadline']) {
     const f = fixture();
     const started = deferred(), next = deferred();
-    f.args.binding.streamObject = async function* ({signal}) {
+    f.binding.streamObject = async function* ({signal}) {
       try {
         started.resolve(signal);
         await next.promise;
