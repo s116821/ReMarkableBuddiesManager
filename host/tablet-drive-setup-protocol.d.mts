@@ -2,11 +2,11 @@ import type {ObservationResult} from '../src/observation';
 export type TabletDriveIdentity = {connection_id: string; boot_id: string};
 export type TabletDriveSetupRequest = {action: 'retained'} | {action: 'cancel'; reference: string} |
   ({action: 'begin'; intent: 'connect' | 'remove'} & TabletDriveIdentity) |
-  ({action: 'check-connection'} & TabletDriveIdentity) |
+  ({action: 'check-connection' | 'verify-connection'} & TabletDriveIdentity) |
   ({action: 'poll' | 'confirm' | 'check'; reference: string} & TabletDriveIdentity);
 export type TabletDriveSetupState = 'none' | 'authorizing' | 'ready' | 'verified' | 'observed' | 'unchanged' |
   'unknown' | 'unresolved' | 'cancelled' | 'unavailable' | 'busy' | 'refused' | 'expired' | 'capacity' | 'unsupported' | 'invalidated' | 'recovery-required' |
-  'status-verified' | 'status-observed' | 'not-connected' | 'authorization-required' | 'finish-unconfirmed';
+  'status-verified' | 'status-observed' | 'not-connected' | 'authorization-required' | 'finish-unconfirmed' | 'mode-required';
 export type TabletDriveRetained = TabletDriveIdentity & {reference: string; status_available: boolean};
 export interface TabletDriveSetupView {
   state: TabletDriveSetupState; reference: string | null; intent: 'connect' | 'remove' | null;

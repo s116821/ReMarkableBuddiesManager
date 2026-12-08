@@ -61,7 +61,7 @@ class Stream {
   async close() { await this.#iterator.return?.(); }
 }
 
-function refusal(report, operation) {
+function refusal(report, operation, recovery) {
   const nested = Object.hasOwn(report, 'isolated_backup_read');
   if (keys(report) !== (nested ? 'activation_performed,data,incomplete,isolated_backup_read,operation,report_version,status' :
     'activation_performed,data,incomplete,operation,report_version,status') ||
@@ -71,7 +71,9 @@ function refusal(report, operation) {
   if (nested) {
     const read = report.isolated_backup_read;
     if (keys(read) !== 'action,operation,outcome' || read.action !== 'download' || read.operation !== operation) fail();
-    if (report.status === 'unavailable' && read.outcome === 'authorization-required') return 'authorization-required';
+    if (report.status === 'unavailable' && read.outcome === 'authorization-required') {
+      return recovery ? 'recovery-authorization-required' : 'authorization-required';
+    }
     if (report.status === 'unsupported' && read.outcome === 'provider-binding-unqualified') return 'unqualified';
     fail();
   }
@@ -112,7 +114,7 @@ export async function receiveSelectedBackup(observer, target, selected, expected
       const report = await stream.line();
       if (report?.operation !== SELECTOR || report.report_version !== 1) fail();
       if (report.status !== 'streaming') {
-        disposition = refusal(report, operation);
+        disposition = refusal(report, operation, selected.recovery);
         await stream.end();
         return;
       }

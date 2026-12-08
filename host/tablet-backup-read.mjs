@@ -98,7 +98,9 @@ function receipt(report, request, snapshot, source) {
   if (report.status !== 'ok') {
     if (keys(value) !== 'action,operation,outcome') fail();
     if (report.status === 'unsupported' && value.outcome === 'provider-binding-unqualified') fail('unqualified');
-    if (report.status === 'unavailable' && value.outcome === 'authorization-required') fail('authorization-required');
+    if (report.status === 'unavailable' && value.outcome === 'authorization-required') {
+      fail(request.recovery ? 'recovery-authorization-required' : 'authorization-required');
+    }
     fail();
   }
   if (request.recovery) return recoveryReceipt(value, request, source, request.expected_mode.actor);

@@ -7,6 +7,8 @@ import {
 } from '../host/isolated-backup-protocol.mjs';
 
 export type IsolatedBackupAdapter = (request: IsolatedBackupBridgeRequest) => Promise<IsolatedBackupBridgeResult>;
+import type {TabletDriveSetupState} from '../host/tablet-drive-setup-protocol.mjs';
+
 type Target = Pick<BackupPreferencesRequest, 'connection_id' | 'boot_id'>;
 type PreviewEditor<R> = {current: () => boolean; settle: (result: R) => void; discard: () => void; invocation?: string};
 
@@ -30,6 +32,7 @@ const labels: Record<IsolatedBackupStatus, string> = {
   selected: 'Backup revision selected. Download and restore are separate steps.',
   unqualified: 'Cloud backup browsing is unavailable with this tablet’s current Drive setup.',
   'authorization-required': 'Buddy needs valid Google Drive authorization. Check the tablet’s Google Drive connection.',
+  'recovery-authorization-required': 'Verify the tablet’s Google Drive connection before checking its previous backups.',
   'mode-required': 'Cloud backups can be browsed in Isolated backup or Local-only mode, or with no saved mode.',
   'tablet-busy': 'Buddy storage is in use. Try again after tablet maintenance is available.',
   unavailable: 'Could not check cloud backups. Check your Drive connection and try again.',
@@ -50,6 +53,7 @@ const downloadLabels: Record<IsolatedBackupDownloadResult['status'], string> = {
   unsupported: 'This version of Buddy cannot download cloud backups.',
   unqualified: 'Cloud download is unavailable with this tablet’s current Drive setup.',
   'authorization-required': 'Buddy needs valid Google Drive authorization. Check the tablet’s Google Drive connection.',
+  'recovery-authorization-required': 'Verify the tablet’s Google Drive connection before checking its previous backups.',
   'tablet-busy': 'Buddy storage is in use. Scan again after tablet maintenance is available.',
   'verification-failed': 'Manager could not verify the downloaded backup.',
   busy: 'Another backup download is still running.',
@@ -67,6 +71,7 @@ interface BackupView {
   previewAvailable: boolean;
   inspection: IsolatedBackupInspection | null;
   cleanupPending: boolean;
+  driveAction: 'verify' | 'connect' | 'setup' | null;
 }
 
 interface Pending {
@@ -85,7 +90,7 @@ const selectionMs = 120000;
 
 export class IsolatedBackupController {
   state: BackupView = {busy: false, message: idle, backups: [], selected: null, selectedChoice: null,
-    downloading: false, downloadAttempted: false, previewing: false, previewAvailable: false, inspection: null, cleanupPending: false};
+    downloading: false, downloadAttempted: false, previewing: false, previewAvailable: false, inspection: null, cleanupPending: false, driveAction: null};
   private inspection: string | null = null;
   private owner: string | null = null;
   private waiting: Pending | null = null;
@@ -138,7 +143,7 @@ export class IsolatedBackupController {
     this.selectionDeadline = 0;
     const generation = ++this.viewGeneration;
     this.publish({busy: false, message, backups: [], selected: null, selectedChoice: null,
-      downloading: false, downloadAttempted: false, previewing: false, previewAvailable: false, inspection: null, cleanupPending: false});
+      downloading: false, downloadAttempted: false, previewing: false, previewAvailable: false, inspection: null, cleanupPending: false, driveAction: null});
     if (operation) void this.cancelOperation(operation, reportCleanup ? generation : undefined);
   }
 
@@ -161,6 +166,34 @@ export class IsolatedBackupController {
     if (this.disposed || this.state.busy || !this.inspection) return;
     const source = this.state.backups.find(backup => backup.reference === choice);
     if (source) return this.start({version: 1, action: 'choose-source', inspection: this.inspection, choice}, undefined, source);
+  }
+
+  async verifyDrive(verify: (current: () => boolean) => Promise<TabletDriveSetupState | undefined>) {
+    if (this.disposed || this.state.busy || this.state.driveAction !== 'verify') return;
+    const generation = ++this.viewGeneration;
+    const current = () => generation === this.viewGeneration;
+    this.publish({busy: true, message: 'Verifying the tablet’s Google Drive connection…'});
+    let state: TabletDriveSetupState | undefined;
+    try { state = await verify(current); } catch { state = 'unavailable'; }
+    if (!current()) return;
+    switch (state) {
+      case 'status-verified':
+        this.publish({busy: false, driveAction: null, message: 'The tablet verified its Google Drive connection. Scan for cloud backups again.'});
+        break;
+      case 'not-connected':
+      case 'authorization-required':
+        this.publish({busy: false, driveAction: 'connect', message: 'Connect this tablet to Google Drive, then return here to scan for backups.'});
+        break;
+      case 'mode-required':
+        this.publish({busy: false, driveAction: 'setup', message: 'Save Local-only in Backup setup, then connect this tablet to Google Drive.'});
+        break;
+      case 'status-observed':
+      case 'busy':
+        this.publish({busy: false, message: 'The tablet needs maintenance access to verify Google Drive. Try again when Buddy storage is available.'});
+        break;
+      default:
+        this.publish({busy: false, message: 'The tablet could not verify its Google Drive connection. Check the wired connection and try again.'});
+    }
   }
 
   select(choice: string) {
@@ -249,7 +282,7 @@ export class IsolatedBackupController {
       this.publish({busy: true, downloading: true, downloadAttempted: true, message: downloadLabels.downloading});
     } else {
       this.publish({busy: true, message: labels[request.action === 'select' ? 'selecting' : 'scanning'],
-        selected: null, selectedChoice: null, downloadAttempted: false, previewAvailable: false, inspection: null, cleanupPending: false});
+        selected: null, selectedChoice: null, downloadAttempted: false, previewAvailable: false, inspection: null, cleanupPending: false, driveAction: null});
     }
     try {
       const response = parseIsolatedBackupResult(await this.adapter(request), request);
@@ -335,7 +368,8 @@ export class IsolatedBackupController {
       this.publish({busy: false, message: labels.busy});
     } else {
       this.inspection = null;
-      this.publish({busy: false, message: labels[status], backups: []});
+      this.publish({busy: false, message: labels[status], backups: [],
+        driveAction: status === 'recovery-authorization-required' ? 'verify' : null});
     }
   }
 
@@ -357,6 +391,7 @@ export class IsolatedBackupController {
       this.owner = null;
     }
     this.publish({busy: false, downloading: false, cleanupPending, inspection, previewAvailable: status === 'verified',
+      driveAction: status === 'recovery-authorization-required' ? 'verify' : null,
       ...(status === 'invalidated' ? {selected: null, selectedChoice: null} : {}),
       message: inspection?.completeMedia === false ? 'Backup verified. Some media was omitted.' : downloadLabels[status]});
   }

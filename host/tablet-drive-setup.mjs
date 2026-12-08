@@ -261,7 +261,7 @@ export class TabletDriveSetupHost {
     const request = parseTabletDriveSetupRequest(value);
     if (this.#disposed) return this.#value('unavailable');
     this.#expire();
-    if (!['cancel', 'check-connection'].includes(request.action)) {
+    if (!['cancel', 'check-connection', 'verify-connection'].includes(request.action)) {
       try { this.#loadRecords(); } catch { return this.#value('unavailable'); }
     }
     let result;
@@ -269,7 +269,7 @@ export class TabletDriveSetupHost {
     else if (request.action === 'cancel') result = await this.#cancel(request);
     else if (request.action === 'begin') result = await this.#begin(request);
     else if (request.action === 'poll') result = this.#poll(request);
-    else if (request.action === 'check-connection') result = await this.#checkConnection(request);
+    else if (['check-connection', 'verify-connection'].includes(request.action)) result = await this.#checkConnection(request);
     else if (request.action === 'confirm') result = await this.#confirm(request);
     else result = await this.#check(request);
     parseTabletDriveSetupResult(result, request);
@@ -441,23 +441,35 @@ export class TabletDriveSetupHost {
     if (!this.connectedConsent) return this.#value('unsupported');
     const sample = this.observer.lastObservation;
     if (!same(request, sample)) return this.#value('unavailable');
-    if (this.#active || this.#setup?.state === 'authorizing') return this.#value('busy');
-    const original = this.#setup?.state === 'finish-unconfirmed' && same(this.#setup.sample, request) ? this.#setup : null;
+    const verify = request.action === 'verify-connection';
+    const state = this.#setup?.state;
+    if (this.#active || state === 'authorizing' || verify && ['ready', 'finish-unconfirmed'].includes(state)) return this.#value('busy');
+    const original = state === 'finish-unconfirmed' && same(this.#setup.sample, request) ? this.#setup : null;
     if (!original) this.invalidate();
     const setup = {sample: structuredClone(sample), reference: this.reference(), intent: 'connect'};
-    return this.#owned(setup, 'check-connection', async (token, epoch, deadline) => {
+    return this.#owned(setup, request.action, async (token, epoch, deadline) => {
       try {
-        // Omit the mode token. Buddy can read through its live owner without
-        // requiring the Store lock or contacting Google for this observation.
-        const report = await this.#credential({control_version: 1, action: 'check-connection'}, setup, deadline);
+        // The ordinary status read omits this token and can use the running
+        // Buddy's local observation without contacting Google.
+        const check = {control_version: 1, action: 'check-connection'};
+        if (verify) {
+          const mode = parseLocalModeReport(await this.#raw('inspect', null, setup.sample, deadline), 'inspect');
+          if (this.#stale(token, epoch)) return this.#value('invalidated');
+          if (mode.status !== 'ok') return this.#value(this.#fromConsentOutcome({outcome: mode.status}));
+          if (mode.current.kind === 'unconfigured') return this.#value('mode-required');
+          if (mode.current.kind !== 'local-only') return this.#value('refused');
+          check.expected_mode = mode.token;
+        }
+        const report = await this.#credential(check, setup, deadline);
         if (this.#stale(token, epoch)) return this.#value('invalidated');
-        if (!['observed', 'not-connected'].includes(report.outcome)) return this.#value(this.#fromConsentOutcome(report));
+        if (!['observed', 'verified', 'not-connected'].includes(report.outcome)) return this.#value(this.#fromConsentOutcome(report));
         if (original && this.#setup === original) {
           this.#erase(original);
           this.#setup = null;
         }
         this.#setConnection(setup, report);
-        return this.#value(report.outcome === 'observed' ? 'status-observed' : 'not-connected', setup, true);
+        const result = {observed: 'status-observed', verified: 'status-verified', 'not-connected': 'not-connected'};
+        return this.#value(result[report.outcome], setup, true);
       } catch (error) {
         return this.#value(error.unsupported ? 'unsupported' : 'unavailable');
       }
