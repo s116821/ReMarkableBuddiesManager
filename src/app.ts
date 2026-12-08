@@ -49,7 +49,7 @@ import { currentHost } from './host';
 import { ConnectionController, CONNECTION_LABELS } from './observation';
 import { PersonalizationController, validText, editText, rawOffset } from './personalization';
 import type { PersonalizationOperation } from '../host/personalization.mjs';
-import { DownloadController } from './manager-downloads';
+import { DownloadController, type DownloadUncertainty } from './manager-downloads';
 import { RuntimeIdentityController } from './runtime-identity';
 import { OwnedDataController } from './owned-data';
 import { resolveDeviceProfile } from './device-profile';
@@ -96,7 +96,7 @@ export class App implements OnDestroy {
     const add = (destination: Destination, item: string, label: string, state: {busy: boolean; retained?: readonly unknown[]; uncertain?: boolean}) => {
       if (state.busy || state.retained?.length || state.uncertain) rows.push({destination, item, label, busy: state.busy, review: !state.busy});
     };
-    add('tablet','manager','Manager download',{busy:['downloading','cancelling'].includes(this.download().status),uncertain:this.downloadUnknown()});
+    add('tablet','manager','Manager download',{busy:['downloading','cancelling'].includes(this.download().status),uncertain:this.downloadUncertainty() === 'operation'});
     add('settings','reader','Reader & Writer',this.product());
     add('settings','model','Model connection',this.model());
     add('settings','model','API key',this.fileCredential());
@@ -172,9 +172,16 @@ export class App implements OnDestroy {
     this.navigate(row.destination, row.item);
   }
   readonly host = currentHost();
-  private readonly downloadController = new DownloadController(this.host.downloads ?? { request: async () => { throw new Error('Download unavailable'); } }, (state, unknown) => { this.download.set(state); this.downloadUnknown.set(unknown); });
+  private readonly downloadController = new DownloadController(this.host.downloads ?? { request: async () => { throw new Error('Download unavailable'); } }, (state, uncertainty) => { this.download.set(state); this.downloadUncertainty.set(uncertainty); });
   readonly download = signal(this.downloadController.state);
-  readonly downloadUnknown = signal(false);
+  readonly downloadUncertainty = signal<DownloadUncertainty>(null);
+  readonly downloadStatusLabel = computed(() => {
+    switch (this.downloadUncertainty()) {
+      case 'status': return 'Download status unknown. Check that the download host is available.';
+      case 'operation': return 'Download status unknown — check again before retrying.';
+      default: return this.downloadLabels[this.download().status];
+    }
+  });
   readonly downloadLabels = { unconfigured: 'Download setup required', idle: 'Ready to download', downloading: 'Downloading and checking release files…', cancelling: 'Cancelling download…', complete: 'Download checked at completion', cancelled: 'Download cancelled', failed: 'Download could not be verified' };
   readonly version = buildInfo.version;
   readonly officialBuild = buildInfo.official;
