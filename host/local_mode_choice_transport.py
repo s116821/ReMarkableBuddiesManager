@@ -9,13 +9,13 @@ import threading
 import time
 from urllib.parse import parse_qsl, urlsplit
 import wired_observer as shared
+from personalization_transport import COMMAND_PREFIX, confirm_executable, select_executable
 
 MAX_REQUEST = 24576
 MAX_RESPONSE = 16384
 MAX_DRIVE_INPUT = 68 * 1024
 MAX_DRIVE_CREDENTIAL = 48 * 1024
 MAX_DRIVE_REQUEST = ((MAX_DRIVE_INPUT + 2) // 3) * 4 + 512
-PREFIX = '/usr/bin/env -i HOME=/home/root PATH=/opt/bin:/usr/bin:/bin REMARKABLE_BUDDIES_CONFIG=/home/root/.config/remarkable-buddies/config.json /opt/bin/reader-buddy --sync-mode-operation '
 PROVISION = 'provision-isolated-backup'
 DRIVE = 'drive-credential'
 BACKUP_READ = 'read-isolated-backup'
@@ -470,6 +470,7 @@ def execute(transport, v, deadline=None):
     remaining()
     if before['boot_id'] != v['boot_id']:
         raise shared.Refusal('cable-lost')
+    executable = select_executable(transport, before['service']['LoadState'], deadline=deadline)
     provisioning = selector == PROVISION
     bounded_ack = provisioning or strict_eof
     command_deadline = None
@@ -498,7 +499,8 @@ def execute(transport, v, deadline=None):
             timer.daemon = True
             timer.start()
         channel.settimeout(min(2, command_remaining()))
-        channel.exec_command(PREFIX + selector + ('' if selector == 'inspect' else ' --sync-mode-input -'))
+        command = f'{COMMAND_PREFIX} {executable} --sync-mode-operation {selector}'
+        channel.exec_command(command if selector == 'inspect' else command + ' --sync-mode-input -')
         command_remaining()
         if selector != 'inspect':
             channel.sendall(body if strict_eof else base64.b64decode(v['input_base64'], validate=True))
@@ -553,8 +555,7 @@ def execute(transport, v, deadline=None):
     unsupported = code in unsupported_codes and (not backup_read or not output)
     status = 'reported' if report is not None else 'unsupported' if unsupported else 'unavailable'
     remaining()
-    if shared.inspect(transport) != before:
-        raise shared.Refusal('cable-lost')
+    confirm_executable(transport, before, executable, deadline=deadline)
     remaining()
     before['_local_mode_raw'] = {'status': status, 'stdout_base64': base64.b64encode(output).decode('ascii') if report is not None else None}
     return before
