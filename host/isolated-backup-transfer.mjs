@@ -81,9 +81,15 @@ function refusal(report, operation) {
 }
 
 function header(value, operation, selected) {
-  if (keys(value) !== 'backup,device,epoch,inventory_sha256,object_count,operation,payload_bytes,report_version,request_operation,revision,status' ||
+  const {recovery} = selected;
+  const fields = recovery
+    ? 'backup,device,inventory_sha256,object_count,operation,origin,payload_bytes,report_version,request_operation,revision,source_reference,status'
+    : 'backup,device,epoch,inventory_sha256,object_count,operation,payload_bytes,report_version,request_operation,revision,status';
+  if (keys(value) !== fields ||
       value.request_operation !== operation || value.backup !== selected.backup || value.device !== selected.device ||
-      value.epoch !== selected.epoch || keys(value.revision) !== 'marker_sha256,reference' ||
+      (recovery ? value.source_reference !== recovery.sourceReference || keys(value.origin) !== 'actor,generation' ||
+        value.origin.actor !== recovery.origin.actor || value.origin.generation !== recovery.origin.generation
+        : value.epoch !== selected.epoch) || keys(value.revision) !== 'marker_sha256,reference' ||
       value.revision.reference !== selected.reference || value.revision.marker_sha256 !== selected.marker.sha256 ||
       !digest(value.inventory_sha256) || !Number.isSafeInteger(value.object_count) ||
       value.object_count < 0 || value.object_count > 4096 || !Number.isSafeInteger(value.payload_bytes) ||
@@ -98,6 +104,7 @@ export async function receiveSelectedBackup(observer, target, selected, expected
   const operation = randomUUID();
   const body = {control_version: 1, operation, action: 'download', expected_mode,
     revision: selected.reference, marker_sha256: selected.marker.sha256};
+  if (selected.recovery) body.recovery = {source_reference: selected.recovery.sourceReference};
   let value, disposition;
   const result = await observer.streamIsolatedBackup({...target, body}, options, async input => {
     const stream = new Stream(input);

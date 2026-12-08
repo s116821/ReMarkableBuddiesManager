@@ -112,7 +112,7 @@ export async function startHelper({ root, observer = new WiredObserver(), driveA
     hasUnconfirmedBackup:connectionId=>localMode.hasUnconfirmedBackup(connectionId)});
   sharedPreferences = new SharedPreferencesHost({observer, io, beforeIO: () => invalidatePeers(sharedPreferences)});
   const backupPreferences = new IsolatedBackupPreferences({composition: backupComposition, isolatedBackup, portable, observer,
-    restore, notebookRestore, restoreDestination: backupRestoreDestination});
+    restore, notebookRestore, restoreDestination: backupRestoreDestination, replacementRestore: !!(openTabletRead && installedBackup)});
   tabletDrive = new TabletDriveSetupHost({observer, store: driveAuth?.store ?? store, driveAuth, connectedConsent: !driveAuth, io, beforeIO: () => invalidatePeers(tabletDrive)});
   observer = forget.wrap();
   const token = randomBytes(32).toString('hex');

@@ -106,7 +106,7 @@ async function verifyTabletCatalogue(page, app) {
   await expect(selected).toHaveCount(hasOracle ? 0 : 1);
   await app.evaluate(() => globalThis.tabletBackupFixture.setScenario('local'));
   await scan.click();
-  await expect(status).toContainText('A new tablet cannot browse a previous tablet’s backup yet.');
+  await expect(status).toHaveText('This version of Buddy cannot provide the requested cloud backup information.');
   await expect(revisions).toHaveCount(0);
 
   await button('Restore an archive already on this tablet').click();
@@ -137,6 +137,80 @@ async function verifyTabletCatalogue(page, app) {
   await disconnectFor(page, 'cloud');
   await expect(scan).toHaveCount(0);
   await expect(revisions).toHaveCount(0);
+  if (hasOracle) await verifyReplacementRecovery(page, app, members);
+}
+
+async function verifyReplacementRecovery(page, app, members) {
+  const catalogue = await app.evaluate(({app}, fixturePath) => {
+    const require = process.mainModule.require.bind(process.mainModule);
+    const path = require('node:path');
+    const host = path.join(app.isPackaged ? process.resourcesPath : app.getAppPath(), 'host');
+    const {WiredObserver} = require(path.join(host, 'observer.mjs'));
+    const {backupReadFixture, replacementRestorePeer} = require(fixturePath);
+    const fixture = backupReadFixture(2, 'replacement');
+    const peer = replacementRestorePeer(fixture);
+    globalThis.cloudReplacementFixture = fixture;
+    globalThis.cloudReplacementPeer = peer;
+    WiredObserver.prototype.observe = fixture.observer.observe;
+    WiredObserver.prototype.run = function (action, request) {
+      return action === 'ordinary-restore' ? peer.runRestore.call(this, request) : fixture.observer.run(action, request);
+    };
+    WiredObserver.prototype.streamIsolatedBackup = fixture.observer.streamIsolatedBackup;
+    WiredObserver.prototype.runIsolatedStage = peer.runIsolatedStage;
+    return {marker: fixture.selectedHash, backups: fixture.recoverySources.map(row => row.backup)};
+  }, path.resolve('tests/fixtures/tablet-backup-read.mjs'));
+
+  await readTabletFor(page, 'cloud');
+  const button = name => page.getByRole('button', {name, exact: true});
+  const status = page.getByTestId('cloud-backup-status');
+  async function selectPreviousBackup() {
+    await button('Scan for cloud backups').click();
+    await expect(status).toHaveText('Choose a previous tablet backup.');
+    await expect(button('Browse revisions')).toHaveCount(2);
+    const source = page.getByTestId('cloud-backup-list').locator('li').filter({hasText: catalogue.backups[1]});
+    await source.getByRole('button', {name: 'Browse revisions'}).click();
+    await expect(status).toHaveText('Choose a backup revision.');
+    await expect(page.getByTestId('cloud-backup-list')).not.toContainText(catalogue.backups[0]);
+    await button('Select revision').last().click();
+    await expect(page.getByTestId('cloud-backup-selection')).toContainText(catalogue.marker);
+  }
+  const snapshot = () => app.evaluate(() => globalThis.cloudReplacementPeer.snapshot());
+  await app.evaluate(() => globalThis.cloudReplacementFixture.setScenario('transfer-mismatched'));
+  await selectPreviousBackup();
+  await button('Download and verify').click();
+  await expect(status).toHaveText('The downloaded backup did not match the selected revision.');
+  await expect(button('Preview backup data restore')).toHaveCount(0);
+  assert.deepEqual(await snapshot(), {stages: [], restores: [], staged: false});
+  await expect.poll(members).toEqual([]);
+
+  await app.evaluate(() => globalThis.cloudReplacementFixture.setScenario('available'));
+  await selectPreviousBackup();
+  await button('Download and verify').click();
+  await expect(status).toHaveText('Backup verified. All expected Buddy media is present.');
+  await expect.poll(members).toHaveLength(1);
+  assert.deepEqual(await snapshot(), {stages: [], restores: [], staged: false});
+  await button('Preview backup data restore').click();
+  await expect(page.getByTestId('nav-backup-archives')).toHaveAttribute('aria-current', 'page');
+  const restoreStatus = page.getByTestId('notebook-restore-status');
+  await expect(restoreStatus).toContainText('connected replacement tablet');
+  await expect(page.getByTestId('notebook-restore-preview')).toContainText('The tablet keeps its own identity');
+  assert.deepEqual((await snapshot()).restores.map(row => row.selector), ['prepare-replacement']);
+  await expect.poll(members).toEqual([]);
+
+  await button('Confirm notebook restore').click();
+  await expect(restoreStatus).toContainText('restore result is unconfirmed');
+  await app.evaluate(() => { globalThis.cloudReplacementPeer.state.status = 'desired-generation-observed'; });
+  await button('Check this notebook restore').click();
+  await expect(restoreStatus).toContainText('expected data is on the tablet now');
+  const {restores, stages, staged} = await snapshot();
+  assert.deepEqual(restores.map(row => row.selector), ['prepare-replacement', 'apply-replacement', 'status-replacement']);
+  assert.deepEqual(restores[1].input, restores[2].input);
+  assert.equal(stages.filter(selector => selector === 'receive-isolated-stage').length, 1);
+  assert.equal(stages.at(-1), 'release-isolated-stage');
+  assert.equal(staged, false);
+  await disconnectFor(page, 'cloud');
+  await expect(button('Scan for cloud backups')).toHaveCount(0);
+  console.log('Restored the exact selected historical package via explicit version-3 Preview, Confirm and Status');
 }
 
 async function isolate(context, origin) {

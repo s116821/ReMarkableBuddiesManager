@@ -22,7 +22,10 @@ def controls(raw):
     if (not digest(value['connection_id']) or not uuid(value['boot_id'])
             or type(budget) is not int or not 2000 <= budget <= MAX_BUDGET):
         raise ValueError('transfer control refused')
-    exact(value['body'], 'control_version operation expected_mode action revision marker_sha256')
+    fields = 'control_version operation expected_mode action revision marker_sha256'
+    if isinstance(value['body'], dict) and 'recovery' in value['body']:
+        fields += ' recovery'
+    exact(value['body'], fields)
     body = json.dumps({**value['body'], 'budget_ms': budget}, separators=(',', ':')).encode()
     backup_read_request(body, budget, download=True)
     return value

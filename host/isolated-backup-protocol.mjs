@@ -30,6 +30,7 @@ export function parseIsolatedBackupRequest(value) {
       if (!exact(value, 'action', 'version')) refuse();
       break;
     case 'select':
+    case 'choose-source':
       if (!exact(value, 'action', 'choice', 'inspection', 'version') ||
           !reference(value.choice) || !reference(value.inspection)) refuse();
       break;
@@ -100,7 +101,7 @@ export function parseIsolatedBackupBridgeResult(value, request) {
 }
 
 const statuses = new Set([
-  'scanning', 'selecting', 'observed', 'empty', 'selected', 'unqualified', 'unavailable',
+  'scanning', 'selecting', 'sources', 'observed', 'empty', 'selected', 'unqualified', 'unavailable',
   'invalid', 'incomplete', 'invalidated', 'unsupported', 'busy', 'tablet-busy', 'authorization-required', 'mode-required',
 ]);
 const downloadStatuses = new Set([
@@ -116,9 +117,10 @@ function parseDownloadResult(value, request) {
       (['downloading', 'verified', 'busy'].includes(status) && cleanupPending)) refuse();
   if (status === 'verified') {
     const notebook = inspection?.format === 6;
+    const replacement = Object.hasOwn(inspection ?? {}, 'replacement');
     const fields = ['completeMedia', 'declaredSettings', ...(notebook ? ['format'] : []),
-      'manifests', 'markerSha256', 'objects'];
-    if (!exact(inspection, ...fields) ||
+      'manifests', 'markerSha256', 'objects', ...(replacement ? ['replacement'] : [])];
+    if (!exact(inspection, ...fields) || replacement && (!notebook || !inspection.completeMedia || inspection.replacement !== true) ||
         !reference(inspection.markerSha256) || typeof inspection.completeMedia !== 'boolean' ||
         !count(inspection.declaredSettings, 0, 3) || !count(inspection.manifests, 1, MAX_ENTRIES) ||
         !count(inspection.objects, 0, MAX_ENTRIES)) refuse();
@@ -160,7 +162,15 @@ export function parseIsolatedBackupResult(value, request) {
   if (operation === null && !['busy', 'invalidated'].includes(status) ||
       status === 'busy' && operation !== null) refuse();
 
-  if (status === 'observed' || status === 'empty') {
+  if (status === 'sources') {
+    const seen = new Set();
+    if (!backups.length) refuse();
+    for (const row of backups) {
+      if (!exact(row, 'backup', 'device', 'reference', 'revisions') || !uuid(row.backup) || !uuid(row.device) ||
+          !reference(row.reference) || seen.has(row.reference) || !Array.isArray(row.revisions) || row.revisions.length) refuse();
+      seen.add(row.reference);
+    }
+  } else if (status === 'observed' || status === 'empty') {
     if ((checkBackups(backups) > 0) !== (status === 'observed')) refuse();
   } else if (backups.length !== 0) refuse();
   if (status === 'selected') {
@@ -169,7 +179,8 @@ export function parseIsolatedBackupResult(value, request) {
   } else if (selection !== null) refuse();
 
   if (request?.action === 'scan' && ['selected', 'selecting'].includes(status) ||
-      request?.action === 'select' && ['observed', 'empty', 'scanning'].includes(status) ||
+      request?.action === 'choose-source' && ['sources', 'selected', 'selecting'].includes(status) ||
+      request?.action === 'select' && ['sources', 'observed', 'empty', 'scanning'].includes(status) ||
       request?.action === 'status' && operation !== request.operation ||
       request?.action === 'cancel' && (operation !== request.operation || status !== 'invalidated')) refuse();
   if (bytes(value) > ISOLATED_BACKUP_RESPONSE_BYTES) refuse();

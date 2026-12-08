@@ -1,6 +1,7 @@
 import {
   ISOLATED_BACKUP_REQUEST_BYTES, parseIsolatedBackupBridgeRequest, parseIsolatedBackupBridgeResult,
 } from './isolated-backup-protocol.mjs';
+import {createIsolatedStageDestination} from './isolated-stage-transport.mjs';
 import {validateResult} from './observation-protocol.mjs';
 import {parsePortableRequest, portableContext, parsePortableResult} from './portable-configuration-protocol.mjs';
 
@@ -23,8 +24,9 @@ export class IsolatedBackupPreferences {
   #disposal;
   #deliveries = new WeakMap();
 
-  constructor({composition, isolatedBackup, portable, observer, restore, notebookRestore, restoreDestination}) {
+  constructor({composition, isolatedBackup, portable, observer, restore, notebookRestore, restoreDestination, replacementRestore}) {
     Object.assign(this, {composition, isolatedBackup, portable, observer, restore, notebookRestore, restoreDestination});
+    if (replacementRestore) this.stageReplacement = createIsolatedStageDestination(observer);
   }
 
   #forget(attempt) {
@@ -85,16 +87,17 @@ export class IsolatedBackupPreferences {
           attempt.request.operation === request.operation) return this.#cancel(attempt);
       return this.isolatedBackup.request(request);
     }
-    const destination = this.restoreDestination;
+    const {operation, reference} = request;
+    const target = admittedTarget(this.observer.lastObservation, request);
     const format = data ? request.format ?? 1 : undefined;
     const restore = format === 6 ? this.notebookRestore : this.restore;
+    const canReplace = format === 6 && this.stageReplacement && this.isolatedBackup.canRestoreReplacement(operation, reference);
+    const destination = canReplace ? {target, stageDestination: this.stageReplacement} : this.restoreDestination;
     if (this.#closed || !this.composition?.preferencesPreviewAvailable ||
         data && (!restore || typeof destination?.stageDestination !== 'function')) {
       return previewReply(request, 'unavailable');
     }
     if (this.#attempt) return previewReply(request, 'busy');
-    const {operation, reference} = request;
-    const target = admittedTarget(this.observer.lastObservation, request);
     if (!target || data && (!destination.target || !sameTarget(target, destination.target)) ||
         !this.isolatedBackup.canHandoff(operation, reference, format)) return previewReply(request, 'invalidated');
     const selection = this.isolatedBackup.selectionSignal(operation, reference);

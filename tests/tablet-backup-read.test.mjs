@@ -63,7 +63,7 @@ test('reports older, unqualified, expired, busy and empty tablets separately', a
   const h = await hostFixture(t, 0);
   for (const [scenario, expected] of [['old', 'unsupported'], ['unqualified', 'unqualified'],
     ['authorization-required', 'authorization-required'], ['busy', 'tablet-busy'],
-    ['inspect-busy', 'tablet-busy'], ['local', 'mode-required'], ['available', 'empty']]) {
+    ['inspect-busy', 'tablet-busy'], ['local', 'unsupported'], ['available', 'empty']]) {
     h.setScenario(scenario);
     const result = await h.settle(scan);
     assert.equal(result.status, expected, scenario);
@@ -126,4 +126,41 @@ test('disconnect discards a pending read and keeps local ownership until the ori
   const successor = h.io.acquire('other', 'operation', 'read');
   assert.ok(successor);
   h.io.release(successor);
+});
+
+test('replacement catalogue keeps prior roots distinct from the wired destination and pins selection to one root', async t => {
+  const h = await hostFixture(t, 65);
+  h.setScenario('unset-recovery');
+  const sources = await h.settle(scan);
+  assert.equal(sources.status, 'sources');
+  assert.equal(sources.backups.length, 2);
+  const original = h.recoverySources[1];
+  const selectedRoot = sources.backups[1];
+  assert.equal(selectedRoot.backup, original.backup);
+  assert.notEqual(selectedRoot.reference, original.reference);
+  const choose = choice => ({version: 1, action: 'choose-source', inspection: sources.operation, choice});
+  assert.equal((await h.host.request(choose(original.reference))).status, 'invalidated');
+  const listed = await h.settle(choose(selectedRoot.reference));
+  assert.equal(listed.status, 'observed');
+  assert.equal(listed.backups[0].device, original.device);
+  assert.equal(listed.backups[0].revisions.length, 65);
+  assert.equal((await h.host.request(choose(sources.backups[0].reference))).status, 'invalidated');
+  const revision = h.catalogue.at(-1).reference;
+  const requested = select(listed.operation, revision);
+  h.adjust(frame => frame.outcome === 'recovery-selected' ? {...frame, source: h.recoverySources[0]} : frame);
+  assert.equal((await h.settle(requested)).status, 'invalid');
+  assert.deepEqual(h.requests.map(row => row.recovery), [{}, ...Array(3).fill({source_reference: original.reference})]);
+
+  h.adjust(frame => frame);
+  const rediscovered = await h.settle(scan);
+  const revisions = await h.settle({...choose(rediscovered.backups[1].reference), inspection: rediscovered.operation});
+  const selection = await h.settle(select(revisions.operation, revision));
+  assert.equal(selection.status, 'selected');
+  assert.equal(selection.selection.backup, original.backup);
+  const captured = h.host.captureDownload(selection.operation, revision);
+  assert.equal(captured.selection.recovery.sourceReference, original.reference);
+  assert.deepEqual(captured.selection.recovery.destinationMode, token);
+  assert.ok(!JSON.stringify({sources, listed, selection}).includes(original.reference));
+  h.port.disconnect();
+  assert.equal(h.host.captureDownload(selection.operation, revision), null);
 });

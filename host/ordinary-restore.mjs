@@ -288,6 +288,9 @@ export class OrdinaryRestoreHost{
         const mode = parseLocalModeReport(strictJsonLine(raw), 'inspect');
         if (mode.status !== 'ok' || mode.incomplete || !mode.token || !['local-only','unconfigured'].includes(mode.current?.kind))
          throw Error('Restore destination is unavailable');
+        if (source.replacementMode && (source.originActor === mode.token.actor ||
+            source.replacementMode.actor !== mode.token.actor || source.replacementMode.sha256 !== mode.token.sha256))
+         throw Error('Replacement restore destination changed');
         destinationToken = mode.token;
         s.family = restoreFamily(source.originActor === mode.token.actor ? 'notebook' : 'replacement');
        }
