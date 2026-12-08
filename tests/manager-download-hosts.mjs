@@ -17,6 +17,16 @@ async function isolate(context){await context.route('**/*',route=>{const url=rou
 async function verify(page,set,capture){
  await showPanel(page,'manager');
  const button=page.getByRole('button',{name:'Download and verify Manager files',exact:true});
+ const check = page.getByRole('button', {name: 'Check download status', exact: true});
+ const status = page.getByTestId('manager-download-status');
+ const activity = page.getByTestId('nav-tablet').locator('[aria-label="Has activity"]');
+ await set({...state(), update_eligible: true});
+ await check.click();
+ await expect(status).toHaveText('Download status unknown. Check that the download host is available.');
+ await expect(activity).toHaveCount(0);
+ await expect(button).toBeDisabled();
+ await set(downloadState('idle'));
+ await check.click();
  await expect(button).toBeEnabled();await button.click();await expect(page.getByTestId('manager-download-status')).toHaveText('Download checked at completion');await expect(page.getByTestId('manager-download-result')).toContainText(tag);await expect(page.getByText(`Folder: manager-download-${id}`,{exact:true})).toBeVisible();
  for(const width of [390,1280]){await page.setViewportSize({width,height:1000});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));}
  await capture();

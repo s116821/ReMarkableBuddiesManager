@@ -30,9 +30,39 @@ test('host failure/private error sanitization and cancellation publish no verifi
  const host=new ManagerDownloads({parent,python:process.execPath,consumer:async()=>{throw Error('PRIVATE_SENTINEL');}});await host.request({action:'start',tag});await host.active?.promise;assert.equal(host.state.status,'failed');assert.equal(JSON.stringify(host.state).includes('PRIVATE_SENTINEL'),false);
  let finish;const cancelled=new ManagerDownloads({parent,python:process.execPath,consumer:()=>new Promise(r=>finish=r)});const started=await cancelled.request({action:'start',tag});const done=cancelled.active.promise;await cancelled.request({action:'cancel',operation_id:started.operation_id});finish({ok:false,incompleteQuarantine:true});await done;assert.equal(parseDownloadState(cancelled.state).status,'cancelled');assert.equal(cancelled.state.incomplete,true);
 });
+test('a lost download action stays uncertain until the host reports its status', async t => {
+  let response;
+  const controller = new DownloadController({
+    request: async () => {
+      if (!response) throw new Error('Host unavailable');
+      return response;
+    },
+  }, () => {});
+  t.after(() => controller.dispose());
+  const check = () => controller.request({action: 'status'});
+
+  await check();
+  assert.equal(controller.state.status, 'unavailable');
+  assert.equal(controller.unknown, false);
+  await controller.request({action: 'start', tag});
+  assert.equal(controller.unknown, true);
+  await check();
+  assert.equal(controller.unknown, true);
+
+  response = pending();
+  await check();
+  assert.equal(controller.unknown, false);
+  response = null;
+  await check();
+  assert.equal(controller.unknown, true);
+  response = downloadState('idle');
+  await check();
+  assert.equal(controller.unknown, false);
+  assert.equal(controller.state.status, 'idle');
+});
 test('shared controller suppresses malformed/changed and late disposed output',async()=>{
  const c=new DownloadController({request:async()=>pending()},()=>{});await c.request({action:'start',tag});assert.equal(c.state.tag,tag);c.dispose();
- const changed=new DownloadController({request:async()=>({...pending(),update_eligible:true})},()=>{});await changed.request({action:'status'});assert.equal(changed.unknown,true);assert.equal(changed.state.operation_id,null);changed.dispose();
+ const changed=new DownloadController({request:async()=>({...pending(),update_eligible:true})},()=>{});await changed.request({action:'status'});assert.equal(changed.state.status,'unavailable');assert.equal(changed.unknown,false);assert.equal(changed.state.operation_id,null);changed.dispose();
  let finish;const late=new DownloadController({request:()=>new Promise(r=>finish=r)},()=>{throw Error('Late callback');});const p=late.request({action:'status'});late.dispose();finish(pending());await p;assert.equal(late.state.operation_id,null);
 });
 test('actual helper rejects origin/session/query/extra host fields before download dispatch',async t=>{

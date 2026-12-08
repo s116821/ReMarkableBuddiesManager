@@ -119,7 +119,7 @@
     @if (!officialBuild) { <p class="text-sm text-muted">Development build; the stable candidate is shown for reference, without inferring upgrade order.</p> }
     <div class="mt-4 rounded-lg bg-stone-100 p-4">
       <div class="flex flex-wrap gap-3">
-        <button class="ui-button ui-button-primary" type="button" (click)="downloadManager()" [disabled]="download().status === 'unconfigured' || downloadUnknown() || download().status === 'downloading' || download().status === 'cancelling' || managerRelease().status !== 'ready' || managerRelease().stale || !managerRelease().candidate?.assetsPublished">Download and verify Manager files</button>
+        <button class="ui-button ui-button-primary" type="button" (click)="downloadManager()" [disabled]="download().status === 'unconfigured' || download().status === 'unavailable' || downloadUnknown() || download().status === 'downloading' || download().status === 'cancelling' || managerRelease().status !== 'ready' || managerRelease().stale || !managerRelease().candidate?.assetsPublished">Download and verify Manager files</button>
         @if (download().status === 'downloading') {
 <button class="ui-button ui-button-secondary" type="button" (click)="cancelManagerDownload()" [disabled]="download().status !== 'downloading'">Cancel download</button>
 }

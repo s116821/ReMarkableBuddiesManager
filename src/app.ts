@@ -175,7 +175,7 @@ export class App implements OnDestroy {
   private readonly downloadController = new DownloadController(this.host.downloads ?? { request: async () => { throw new Error('Download unavailable'); } }, (state, unknown) => { this.download.set(state); this.downloadUnknown.set(unknown); });
   readonly download = signal(this.downloadController.state);
   readonly downloadUnknown = signal(false);
-  readonly downloadLabels = { unconfigured: 'Download setup required', idle: 'Ready to download', downloading: 'Downloading and checking release files…', cancelling: 'Cancelling download…', complete: 'Download checked at completion', cancelled: 'Download cancelled', failed: 'Download could not be verified' };
+  readonly downloadLabels = { unavailable: 'Download status unknown. Check that the download host is available.', unconfigured: 'Download setup required', idle: 'Ready to download', downloading: 'Downloading and checking release files…', cancelling: 'Cancelling download…', complete: 'Download checked at completion', cancelled: 'Download cancelled', failed: 'Download could not be verified' };
   readonly version = buildInfo.version;
   readonly officialBuild = buildInfo.official;
   readonly connectionLabels = CONNECTION_LABELS;
