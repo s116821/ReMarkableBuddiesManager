@@ -130,6 +130,7 @@ def execute(transport, v, deadline, mark_dispatch, read):
     before = shared.inspect(transport)
     if before['boot_id'] != v['boot_id']:
         raise shared.Refusal('cable-lost')
+    installation = shared.backup_installation(transport, before)
     channel = transport.open_session(timeout=min(2, remaining(deadline)))
     output = bytearray()
     stop, wrote, writer_closed = threading.Event(), threading.Event(), threading.Event()
@@ -148,7 +149,7 @@ def execute(transport, v, deadline, mark_dispatch, read):
     try:
         channel.settimeout(min(.2, remaining(deadline)))
         mark_dispatch()
-        channel.exec_command(COMMANDS[v['selector']])
+        channel.exec_command(shared.backup_command(COMMANDS[v['selector']], installation))
         threading.Thread(target=upload, daemon=True).start()
         diagnostics = 0
         while True:
@@ -185,8 +186,7 @@ def execute(transport, v, deadline, mark_dispatch, read):
                 raise ValueError('incomplete stage writer')
         stop.set()
         remaining(deadline)
-        if shared.inspect(transport) != before:
-            raise shared.Refusal('cable-lost')
+        shared.check_backup_observation(transport, before, installation)
         remaining(deadline)
         before['_stage_stdout'] = base64.b64encode(output).decode('ascii')
         return before

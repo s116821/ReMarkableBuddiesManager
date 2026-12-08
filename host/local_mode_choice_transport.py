@@ -470,6 +470,7 @@ def execute(transport, v, deadline=None):
     remaining()
     if before['boot_id'] != v['boot_id']:
         raise shared.Refusal('cable-lost')
+    installation = shared.backup_installation(transport, before)
     provisioning = selector == PROVISION
     bounded_ack = provisioning or strict_eof
     command_deadline = None
@@ -498,7 +499,8 @@ def execute(transport, v, deadline=None):
             timer.daemon = True
             timer.start()
         channel.settimeout(min(2, command_remaining()))
-        channel.exec_command(PREFIX + selector + ('' if selector == 'inspect' else ' --sync-mode-input -'))
+        command = PREFIX + selector + ('' if selector == 'inspect' else ' --sync-mode-input -')
+        channel.exec_command(shared.backup_command(command, installation))
         command_remaining()
         if selector != 'inspect':
             channel.sendall(body if strict_eof else base64.b64decode(v['input_base64'], validate=True))
@@ -553,8 +555,7 @@ def execute(transport, v, deadline=None):
     unsupported = code in unsupported_codes and (not backup_read or not output)
     status = 'reported' if report is not None else 'unsupported' if unsupported else 'unavailable'
     remaining()
-    if shared.inspect(transport) != before:
-        raise shared.Refusal('cable-lost')
+    shared.check_backup_observation(transport, before, installation)
     remaining()
     before['_local_mode_raw'] = {'status': status, 'stdout_base64': base64.b64encode(output).decode('ascii') if report is not None else None}
     return before

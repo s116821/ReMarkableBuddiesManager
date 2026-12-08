@@ -40,10 +40,11 @@ def execute(transport, v):
     before = shared.inspect(transport)
     if before['boot_id'] != v['boot_id']:
         raise shared.Refusal('cable-lost')
+    installation = shared.backup_installation(transport, before)
     channel = transport.open_session(timeout=2)
     try:
         channel.settimeout(2)
-        channel.exec_command(COMMAND)
+        channel.exec_command(shared.backup_command(COMMAND, installation))
         try:
             channel.shutdown_write()
         except (OSError, EOFError):
@@ -68,8 +69,7 @@ def execute(transport, v):
         one_line = output.endswith(b'\n') and output.count(b'\n') == 1
         report = parse(output, MAX_RESPONSE) if code == 0 and one_line else None
         status = 'reported' if report is not None else 'unsupported' if code in (2, 126, 127) else 'unavailable'
-        if shared.inspect(transport) != before:
-            raise shared.Refusal('cable-lost')
+        shared.check_backup_observation(transport, before, installation)
         before['_saved_mode'] = {'status': status, 'report': report}
         return before
     finally:

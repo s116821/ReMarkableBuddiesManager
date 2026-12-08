@@ -104,12 +104,14 @@ def execute(transport, v, deadline=None):
     remaining()
     if before['boot_id'] != v['boot_id']:
         raise shared.Refusal('cable-lost')
+    installation = shared.backup_installation(transport, before)
     channel = transport.open_session(timeout=min(2, remaining()))
     output = bytearray()
     try:
         channel.settimeout(min(2, remaining()))
         remaining()
-        channel.exec_command(PREFIX + v['selector'] + ' --archive-input -')
+        command = PREFIX + v['selector'] + ' --archive-input -'
+        channel.exec_command(shared.backup_command(command, installation))
         channel.sendall(base64.b64decode(v['input_base64'], validate=True))
         try:
             channel.shutdown_write()
@@ -138,8 +140,7 @@ def execute(transport, v, deadline=None):
             report_shape(report, v['selector'])
         status = 'reported' if report is not None else 'unsupported' if code in (2, 126, 127) else 'unavailable'
         remaining()
-        if shared.inspect(transport) != before:
-            raise shared.Refusal('cable-lost')
+        shared.check_backup_observation(transport, before, installation)
         remaining()
         before['_archive_raw'] = {'status': status, 'stdout_base64': base64.b64encode(output).decode('ascii') if report is not None else None}
         return before

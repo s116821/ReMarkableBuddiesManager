@@ -84,13 +84,15 @@ def execute(transport, value, deadline, submitted):
     selector = value['selector']
     existing = selector.endswith('existing-default')
     executable = RESIDENT if existing else STANDALONE
+    installation = None if existing else shared.backup_installation(transport, before)
     identity = resident_identity(transport, before['service'], deadline) if existing else None
     if value['expected_executable_sha256'] not in (None, identity):
         raise shared.Refusal('observation-unavailable')
     output = bytearray()
     try:
+        command = f'{COMMAND_PREFIX} {executable} --configuration-operation {selector}'
         code = transport_common.exchange_no_input(
-            transport, f'{COMMAND_PREFIX} {executable} --configuration-operation {selector}',
+            transport, shared.backup_command(command, installation),
             deadline, output, MAX_OUTPUT, submitted, require_eof=True)
         if code or not output.endswith(b'\n') or output.count(b'\n') != 1:
             raise ValueError('first configuration output refused')
@@ -99,7 +101,14 @@ def execute(transport, value, deadline, submitted):
         if report['operation'] != selector or type(report['report_version']) is not int \
                 or report['report_version'] != 1 or report['state'] not in STATES[selector]:
             raise ValueError('first configuration report refused')
-        if time.monotonic() >= deadline or shared.inspect(transport) != before or time.monotonic() >= deadline:
+        if time.monotonic() >= deadline:
+            raise shared.Refusal('cable-lost')
+        if existing:
+            if shared.inspect(transport) != before:
+                raise shared.Refusal('cable-lost')
+        else:
+            shared.check_backup_observation(transport, before, installation)
+        if time.monotonic() >= deadline:
             raise shared.Refusal('cable-lost')
         if existing and resident_identity(transport, before['service'], deadline) != identity:
             raise shared.Refusal('observation-unavailable')

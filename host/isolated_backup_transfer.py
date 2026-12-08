@@ -36,6 +36,7 @@ def execute(transport, value, deadline, output):
     before = shared.inspect(transport)
     if before['boot_id'] != value['boot_id']:
         raise shared.Refusal('cable-lost')
+    installation = shared.backup_installation(transport, before)
     budget = int(remaining(deadline) * 1000) - 1500
     if budget < 1:
         raise shared.Refusal('timeout')
@@ -44,7 +45,7 @@ def execute(transport, value, deadline, output):
     stop = threading.Event()
     try:
         channel.settimeout(min(.2, remaining(deadline)))
-        channel.exec_command(PREFIX + SELECTOR + ' --sync-mode-input -')
+        channel.exec_command(shared.backup_command(PREFIX + SELECTOR + ' --sync-mode-input -', installation))
         send(channel, body, deadline, stop)
         channel.shutdown_write()
         count = diagnostics = 0
@@ -69,8 +70,7 @@ def execute(transport, value, deadline, output):
                 time.sleep(.01)
         status = channel.recv_exit_status()
         remaining(deadline)
-        if shared.inspect(transport) != before:
-            raise shared.Refusal('cable-lost')
+        shared.check_backup_observation(transport, before, installation)
         remaining(deadline)
         if count == 0 and status in (2, 126, 127):
             # Old executables reject the fixed selector before producing stdout.

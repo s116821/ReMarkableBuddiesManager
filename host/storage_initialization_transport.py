@@ -117,17 +117,18 @@ def execute(transport, v, deadline=None):
     remaining()
     if before['boot_id'] != v['boot_id']:
         raise shared.Refusal('cable-lost')
+    installation = shared.backup_installation(transport, before)
     output = bytearray()
     try:
-        code = exchange_no_input(transport, PREFIX + v['selector'], deadline, output, MAX_RESPONSE)
+        command = shared.backup_command(PREFIX + v['selector'], installation)
+        code = exchange_no_input(transport, command, deadline, output, MAX_RESPONSE)
         one_line = output.endswith(b'\n') and output.count(b'\n') == 1
         report = parse(output, MAX_RESPONSE) if code == 0 and one_line else None
         if report is not None:
             report_shape(report, v['selector'])
         status = 'reported' if report is not None else 'unsupported' if code in (2, 126, 127) else 'unavailable'
         remaining()
-        if shared.inspect(transport) != before:
-            raise shared.Refusal('cable-lost')
+        shared.check_backup_observation(transport, before, installation)
         remaining()
         before['_storage_initialization_raw'] = {'status': status, 'stdout_base64': base64.b64encode(output).decode('ascii') if report is not None else None}
         return before
