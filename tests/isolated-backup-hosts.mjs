@@ -119,7 +119,9 @@ async function verifyTabletCatalogue(page, app) {
   const restoreStatus = page.getByTestId('notebook-restore-status');
   await expect(restoreStatus).toContainText('connected replacement tablet');
   await expect(field).toHaveValue('');
-  await expect(page.getByTestId('notebook-restore-preview')).toContainText('The tablet keeps its own identity');
+  const summary = page.getByTestId('notebook-restore-preview');
+  await expect(summary).toContainText('The tablet keeps its own identity and the imported history keeps its authors.');
+  await expect(summary).not.toContainText('without replacing current records');
   const selectors = () => app.evaluate(() => globalThis.localReplacementFixture.calls.map(row => row.selector));
   assert.deepEqual(await selectors(), ['prepare-notebook', 'prepare-replacement']);
 
@@ -194,7 +196,9 @@ async function verifyReplacementRecovery(page, app, members) {
   await expect(page.getByTestId('nav-backup-archives')).toHaveAttribute('aria-current', 'page');
   const restoreStatus = page.getByTestId('notebook-restore-status');
   await expect(restoreStatus).toContainText('connected replacement tablet');
-  await expect(page.getByTestId('notebook-restore-preview')).toContainText('The tablet keeps its own identity');
+  const summary = page.getByTestId('notebook-restore-preview');
+  await expect(summary).toContainText('The tablet keeps its own identity and the imported history keeps its authors.');
+  await expect(summary).not.toContainText('without replacing current records');
   assert.deepEqual((await snapshot()).restores.map(row => row.selector), ['prepare-replacement']);
   await expect.poll(members).toEqual([]);
 
