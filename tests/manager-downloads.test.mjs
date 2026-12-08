@@ -42,26 +42,27 @@ test('a lost download action stays uncertain until the host reports its status',
   const check = () => controller.request({action: 'status'});
 
   await check();
-  assert.equal(controller.uncertainty, 'status');
+  assert.equal(controller.state.status, 'unavailable');
+  assert.equal(controller.unknown, false);
   await controller.request({action: 'start', tag});
-  assert.equal(controller.uncertainty, 'operation');
+  assert.equal(controller.unknown, true);
   await check();
-  assert.equal(controller.uncertainty, 'operation');
+  assert.equal(controller.unknown, true);
 
   response = pending();
   await check();
-  assert.equal(controller.uncertainty, null);
+  assert.equal(controller.unknown, false);
   response = null;
   await check();
-  assert.equal(controller.uncertainty, 'operation');
+  assert.equal(controller.unknown, true);
   response = downloadState('idle');
   await check();
-  assert.equal(controller.uncertainty, null);
+  assert.equal(controller.unknown, false);
   assert.equal(controller.state.status, 'idle');
 });
 test('shared controller suppresses malformed/changed and late disposed output',async()=>{
  const c=new DownloadController({request:async()=>pending()},()=>{});await c.request({action:'start',tag});assert.equal(c.state.tag,tag);c.dispose();
- const changed=new DownloadController({request:async()=>({...pending(),update_eligible:true})},()=>{});await changed.request({action:'status'});assert.equal(changed.uncertainty,'status');assert.equal(changed.state.operation_id,null);changed.dispose();
+ const changed=new DownloadController({request:async()=>({...pending(),update_eligible:true})},()=>{});await changed.request({action:'status'});assert.equal(changed.state.status,'unavailable');assert.equal(changed.unknown,false);assert.equal(changed.state.operation_id,null);changed.dispose();
  let finish;const late=new DownloadController({request:()=>new Promise(r=>finish=r)},()=>{throw Error('Late callback');});const p=late.request({action:'status'});late.dispose();finish(pending());await p;assert.equal(late.state.operation_id,null);
 });
 test('actual helper rejects origin/session/query/extra host fields before download dispatch',async t=>{
