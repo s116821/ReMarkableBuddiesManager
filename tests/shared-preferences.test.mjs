@@ -13,7 +13,7 @@ import {fixture, target, patch, privateText} from './fixtures/shared-preferences
 async function browserPath(f) {
   const helper = await startHelper({
     root: fileURLToPath(new URL('./fixtures/', import.meta.url)),
-    observer: f.observer, driveAuth: {dispose() {}}, downloads: {dispose() {}}
+    observer: f.observer,  downloads: {dispose() {}}
   });
   // The helper issues the cookie before reading index.html, even if the static
   // fixture root contains no built application. No browser or tablet is required.

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import test from 'node:test';
-import {IsolatedBackupReader} from '../host/isolated-backup-reader.mjs';
+import {IsolatedBackupReader} from './fixtures/detached-isolated-backup-reader.mjs';
 
 // Source-derived synthetic frames for the published Buddy V1 shape.
 // These are not captured producer bytes or actual Drive responses.

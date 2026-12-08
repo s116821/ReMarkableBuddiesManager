@@ -1,11 +1,9 @@
 // Private Buddy input and receipts. These values must never enter browser or IPC replies.
-import {createHash} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {localModeDigest, localModeUuid} from './local-mode-choice-protocol.mjs';
 import {strictJson} from './strict-json.mjs';
 
 const MAX_INPUT = 68 * 1024;
-const MAX_CREDENTIAL = 48 * 1024;
 const MAX_REPORT = 16 * 1024;
 const SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
 const REFUSALS = ['invalid-input', 'unsupported', 'busy', 'conflict', 'unavailable'];
@@ -22,7 +20,6 @@ const BACKUP_STATES = ['disabled', 'discovering', 'pending', 'current', 'recover
   'authorization-required', 'retry-later', 'unsupported-or-corrupt', 'joining',
   'committed-not-applied', 'incomplete-media'];
 const AUTHORIZATION_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
-const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const digest = v => localModeDigest(v) && v.length === 64;
 const uuid = v => localModeUuid(v) && v.length === 36;
 const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -84,42 +81,9 @@ function readJson(raw, limit, line = false) {
   try { return strictJson(raw); } catch { check(false); }
 }
 
-// Buddy hashes serde_json's [client ID, Drive permission ID, collection] tuple.
-// All three fields are ASCII and the collection is canonical.
-export function tabletDriveBindingDigest(credential) {
-  check(object(credential) && uuid(credential.collection));
-  for (const [key, limit] of [['client_id', 256], ['account_permission_id', 200]]) {
-    check(secretText(credential[key], limit));
-  }
-  return sha256(JSON.stringify([credential.client_id, credential.account_permission_id, credential.collection]));
-}
-
 function secretText(value, limit) {
   return typeof value === 'string' && value.length > 0 && value.length <= limit &&
     !/[^\x21-\x7e]/.test(value);
-}
-
-function credentialRevision(change) {
-  const encoded = change.credential_b64;
-  check(typeof encoded === 'string' && encoded.length <= Math.ceil(MAX_CREDENTIAL / 3) * 4);
-  const bytes = Buffer.from(encoded, 'base64');
-  try {
-    check(bytes.toString('base64') === encoded);
-    const value = readJson(bytes, MAX_CREDENTIAL);
-    const fields = ['credential_version', 'client_id', 'access_token', 'refresh_token', 'expires_at',
-      'scopes', 'account_permission_id', 'collection'];
-    if (object(value) && Object.hasOwn(value, 'client_secret')) fields.push('client_secret');
-    exact(value, fields);
-    check(value.credential_version === 1 && Number.isSafeInteger(value.expires_at) && value.expires_at > 0 &&
-      Array.isArray(value.scopes) && value.scopes.length === 1 && value.scopes[0] === SCOPE &&
-      value.collection === change.collection && secretText(value.access_token, 16384) &&
-      secretText(value.refresh_token, 16384) &&
-      (!Object.hasOwn(value, 'client_secret') || value.client_secret === null || secretText(value.client_secret, 1024)) &&
-      tabletDriveBindingDigest(value) === change.binding_sha256);
-    return sha256(bytes);
-  } finally {
-    bytes.fill(0);
-  }
 }
 
 function requestContext(v) {
@@ -151,17 +115,12 @@ function requestContext(v) {
   const original = parseTabletDriveOriginal(v.original);
   let desired;
   if (action === 'apply') {
-    const kind = v.change?.kind;
-    check(['create', 'replace', 'remove'].includes(kind) && (kind === 'create') === (original.slot.kind === 'absent'));
-    const fields = ['kind', 'collection', 'binding_sha256'];
-    if (kind !== 'remove') fields.push('credential_b64');
-    exact(v.change, fields);
+    exact(v.change, ['kind', 'collection', 'binding_sha256']);
+    check(v.change.kind === 'remove' && original.slot.kind === 'present');
     sameBinding(original, v.change);
-    desired = kind === 'remove' ? {kind: 'absent'} : {
-      kind: 'present', collection: v.change.collection, binding_sha256: v.change.binding_sha256,
-      sha256: credentialRevision(v.change)
-    };
+    desired = {kind: 'absent'};
   } else {
+    // Retained pre-consent operations can still describe a redacted present slot.
     desired = v.desired;
     slot(desired);
     if (desired.kind === 'present') sameBinding(original, desired);

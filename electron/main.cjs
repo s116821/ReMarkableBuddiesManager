@@ -152,7 +152,7 @@ app.whenReady().then(async () => {
   const backupComposition = createIsolatedBackupComposition({hostRoot, openTabletRead: signal => tabletBackup.open(signal),
     stagingParent: app.isPackaged ? path.join(app.getPath('userData'), 'backup-staging') : null});
   const {store, isolatedBackup} = backupComposition;
-  tabletDrive = new TabletDriveSetupHost({observer: rawObserver, store, connectedConsent: true, io, beforeIO: () => invalidatePeers(tabletDrive)});
+  tabletDrive = new TabletDriveSetupHost({observer: rawObserver, store, io, beforeIO: () => invalidatePeers(tabletDrive)});
   const {IsolatedBackupPreferences, isManagerMainFrame, watchBackupDocument,
     registerIsolatedBackupHandler, registerPortableConfigurationHandler} =
     await import(pathToFileURL(path.join(hostRoot, 'isolated-backup-preferences.mjs')).href);

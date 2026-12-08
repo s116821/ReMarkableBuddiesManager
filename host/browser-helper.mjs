@@ -75,17 +75,17 @@ import {parseRestoreRequest,parseRestoreResult,parseNotebookRestoreResult,restor
 import {ConversationManagementHost} from './conversation-management.mjs';
 import {parseManagementRequest,parseManagementResult} from './conversation-management-protocol.mjs';
 // The host starts this helper explicitly; it serves the built UI on one loopback origin.
-export async function startHelper({ root, observer = new WiredObserver(), driveAuth, downloads = new ManagerDownloads(),
+export async function startHelper({ root, observer = new WiredObserver(), downloads = new ManagerDownloads(),
   isolatedRootStore, backupComposition, backupRestoreDestination, installedBackup,
   capacitiesFactory = options => new CapacitiesConsent(options) }) {
   const store = backupComposition?.store ?? new DriveStore();
   const io = new MaintenanceIO();
-  const tabletBackup = !driveAuth && !backupComposition ? new TabletBackupReadPort({observer, io}) : null;
+  const tabletBackup = !backupComposition ? new TabletBackupReadPort({observer, io}) : null;
   const openTabletRead = tabletBackup ? signal => tabletBackup.open(signal) : undefined;
   if (openTabletRead && installedBackup) {
     backupComposition = createIsolatedBackupComposition({...installedBackup, store, openTabletRead});
   }
-  const isolatedBackup = backupComposition?.isolatedBackup ?? new IsolatedBackupHost({driveAuth, openTabletRead});
+  const isolatedBackup = backupComposition?.isolatedBackup ?? new IsolatedBackupHost({openTabletRead});
   let backupDocument = Symbol();
   let tabletDrive,sharedPreferences,portable,notebook,storageInitialization,firstConfiguration,ownedV3,localMode,isolatedRoot,product,basic,model,archive,research,memorySettings,credential,modelCredential,sourceCache,cacheCleanup,conversations,management,restore,notebookRestore,selected,handwriting;
   const invalidatePeers=owner=>{for(const peer of [tabletDrive,sharedPreferences,portable,notebookRestore,notebook,storageInitialization,firstConfiguration,ownedV3,localMode,isolatedRoot,product,basic,model,archive,research,memorySettings,credential,modelCredential,sourceCache,cacheCleanup,conversations,management,restore,selected,handwriting,forget])if(peer&&peer!==owner)peer.invalidate();};
@@ -117,7 +117,7 @@ export async function startHelper({ root, observer = new WiredObserver(), driveA
   sharedPreferences = new SharedPreferencesHost({observer, io, beforeIO: () => invalidatePeers(sharedPreferences)});
   const backupPreferences = new IsolatedBackupPreferences({composition: backupComposition, isolatedBackup, portable, observer,
     restore, notebookRestore, restoreDestination: backupRestoreDestination, replacementRestore: !!(openTabletRead && installedBackup)});
-  tabletDrive = new TabletDriveSetupHost({observer, store: driveAuth?.store ?? store, driveAuth, connectedConsent: !driveAuth, io, beforeIO: () => invalidatePeers(tabletDrive)});
+  tabletDrive = new TabletDriveSetupHost({observer, store, io, beforeIO: () => invalidatePeers(tabletDrive)});
   const capacitiesTablet = new CapacitiesTablet({observer, io, beforeIO: () => invalidatePeers(null)});
   let capacitiesLaunch = null;
   let capacitiesBeginResponse = null;
@@ -584,7 +584,7 @@ export async function startHelper({ root, observer = new WiredObserver(), driveA
     }));
     const download = downloads.active?.promise;
     const stopBackup = backupComposition ? [() => backupComposition.dispose()] :
-      [() => isolatedBackup.dispose(), () => driveAuth?.dispose()];
+      [() => isolatedBackup.dispose()];
     const results = await Promise.allSettled([
       () => restore.dispose(),
       () => notebookRestore.dispose(),

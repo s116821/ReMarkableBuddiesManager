@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import path from 'node:path';
-import {createIsolatedBackupComposition} from '../../host/isolated-backup-composition.mjs';
+import {fixtureBackupComposition} from './detached-backup-read-port.mjs';
 import {IsolatedBackupStaging} from '../../host/isolated-backup-staging.mjs';
 import {IsolatedBackupVerifier} from '../../host/isolated-backup-verifier.mjs';
 import {DriveAuth, DRIVE_SCOPE} from './detached-drive-auth.mjs';
@@ -103,7 +103,8 @@ export async function backupPreferencesFixture(directory, {beforeRelease, format
       async *streamObject({id}) { yield Buffer.from(id === objects[0].id ? data : prefs); },
     }),
   };
-  const composition = createIsolatedBackupComposition({...configuration, driveAuth: new DriveAuth(configuration)});
+  const frame = {object_count: 0, payload_bytes: markerBytes.length + data.length + prefs.length};
+  const composition = fixtureBackupComposition(configuration, new DriveAuth(configuration), frame);
   composition.driveAuth.oauth = () => ({setCredentials() {}, refreshAccessToken() { assert.fail('Unexpected refresh'); }});
   composition.driveAuth.account = async () => ({account: grant.account, tokens: grant.tokens});
   const ordinary = restoreFixture({report(selector, body, state) {
