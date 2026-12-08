@@ -8,12 +8,12 @@ import sys
 import threading
 import time
 import wired_observer as shared
+from personalization_transport import COMMAND_PREFIX, confirm_executable, select_backup_executable
 from ordinary_export_transport import parse, exact, digest, uuid
 
 MAX_REQUEST = 360448
 CONFIG = '/home/root/.config/remarkable-buddies/config.json'
-PREFIX = '/usr/bin/env -i HOME=/home/root PATH=/opt/bin:/usr/bin:/bin REMARKABLE_BUDDIES_CONFIG=' + CONFIG + ' /opt/bin/reader-buddy --portable-configuration-operation '
-EXPORT = '/usr/bin/env -i HOME=/home/root PATH=/opt/bin:/usr/bin:/bin /opt/bin/reader-buddy --export-portable-configuration ' + CONFIG
+EXPORT_PREFIX = '/usr/bin/env -i HOME=/home/root PATH=/opt/bin:/usr/bin:/bin'
 SELECTORS = {'export', 'inspect', 'prepare', 'apply', 'status'}
 NAMES = {'product_settings', 'personalization', 'research_policy'}
 PATH_HASH = hashlib.sha256(b'remarkable-buddies-portable-import-path-v1\0' + CONFIG.encode()).hexdigest()
@@ -108,14 +108,23 @@ def execute(transport, v, deadline=None, *, command_for=None, report_limit=None,
     remaining()
     if before['boot_id'] != v['boot_id']:
         raise shared.Refusal('cable-lost')
+    selector = v['selector']
+    executable = None
+    if command_for is None:
+        selection = select_backup_executable(transport, before, deadline=deadline)
+        executable = selection[0]
+        if selector == 'export':
+            command = f'{EXPORT_PREFIX} {executable} --export-portable-configuration {CONFIG}'
+        else:
+            command = f'{COMMAND_PREFIX} {executable} --portable-configuration-operation {selector}'
+            if selector != 'inspect':
+                command += ' --portable-configuration-input -'
+    else:
+        command = command_for(selector)
     channel = transport.open_session(timeout=min(2, remaining()))
     try:
         channel.settimeout(min(2, remaining()))
         remaining()
-        selector = v['selector']
-        command = EXPORT if selector == 'export' else PREFIX + selector + ('' if selector == 'inspect' else ' --portable-configuration-input -')
-        if command_for is not None:
-            command = command_for(selector)
         limit = report_limit or (131072 if selector == 'export' else 16384)
         channel.exec_command(command)
         if v['input_base64'] is not None:
@@ -167,7 +176,9 @@ def execute(transport, v, deadline=None, *, command_for=None, report_limit=None,
             validate_report(report, selector)
         status = 'reported' if report is not None else 'unsupported' if code in (2, 126, 127) else 'unavailable'
         remaining()
-        if shared.inspect(transport) != before:
+        if executable is not None:
+            confirm_executable(transport, before, selection, deadline=deadline)
+        elif shared.inspect(transport) != before:
             raise shared.Refusal('cable-lost')
         remaining()
         before['_portable_raw'] = {'status': status, 'stdout_base64': base64.b64encode(output).decode('ascii') if report is not None else None}

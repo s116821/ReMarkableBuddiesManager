@@ -10,6 +10,7 @@ import threading
 import time
 
 import wired_observer as shared
+from personalization_transport import COMMAND_PREFIX, confirm_executable, select_backup_executable
 from ordinary_restore_transport import digest, exact, parse, source_path, uuid
 
 MAX_CONTROL = 24576
@@ -21,10 +22,7 @@ RECEIVE = 'receive-isolated-stage'
 CHECK = 'check-isolated-stage'
 RELEASE = 'release-isolated-stage'
 SELECTORS = (RECEIVE, CHECK, RELEASE)
-PREFIX = ('/usr/bin/env -i HOME=/home/root PATH=/opt/bin:/usr/bin:/bin '
-          'REMARKABLE_BUDDIES_CONFIG=/home/root/.config/remarkable-buddies/config.json '
-          '/opt/bin/reader-buddy --archive-operation ')
-COMMANDS = {selector: PREFIX + selector + ' --archive-input -' for selector in SELECTORS}
+COMMANDS = {selector: f'--archive-operation {selector} --archive-input -' for selector in SELECTORS}
 
 
 def stage_id(value):
@@ -130,7 +128,8 @@ def execute(transport, v, deadline, mark_dispatch, read):
     before = shared.inspect(transport)
     if before['boot_id'] != v['boot_id']:
         raise shared.Refusal('cable-lost')
-    installation = shared.backup_installation(transport, before)
+    selection = select_backup_executable(transport, before, deadline=deadline)
+    executable = selection[0]
     channel = transport.open_session(timeout=min(2, remaining(deadline)))
     output = bytearray()
     stop, wrote, writer_closed = threading.Event(), threading.Event(), threading.Event()
@@ -149,7 +148,7 @@ def execute(transport, v, deadline, mark_dispatch, read):
     try:
         channel.settimeout(min(.2, remaining(deadline)))
         mark_dispatch()
-        channel.exec_command(shared.backup_command(COMMANDS[v['selector']], installation))
+        channel.exec_command(f"{COMMAND_PREFIX} {executable} {COMMANDS[v['selector']]}")
         threading.Thread(target=upload, daemon=True).start()
         diagnostics = 0
         while True:
@@ -186,7 +185,7 @@ def execute(transport, v, deadline, mark_dispatch, read):
                 raise ValueError('incomplete stage writer')
         stop.set()
         remaining(deadline)
-        shared.check_backup_observation(transport, before, installation)
+        confirm_executable(transport, before, selection, deadline=deadline)
         remaining(deadline)
         before['_stage_stdout'] = base64.b64encode(output).decode('ascii')
         return before

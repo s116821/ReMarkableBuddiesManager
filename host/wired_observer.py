@@ -274,7 +274,7 @@ def owned_package_paths(record):
             yield '/' + directory + '/' + value
 
 
-def backup_installation(transport, observation):
+def backup_installation(transport, observation, *, deadline=None):
     """Select the package-owned RM1 binary without granting install authority."""
     if (observation.get('model') not in ('reMarkable 1', 'reMarkable 1.0')
             or observation.get('service', {}).get('LoadState') != 'not-found'):
@@ -282,9 +282,12 @@ def backup_installation(transport, observation):
     import paramiko
     from runtime_identity_transport import metadata
 
+    timeout = 2 if deadline is None else min(2, deadline - time.monotonic())
+    if timeout <= 0:
+        raise Refusal('timeout')
     sftp = paramiko.SFTPClient.from_transport(transport)
     try:
-        sftp.get_channel().settimeout(2)
+        sftp.get_channel().settimeout(timeout)
         records = vellum_records(vellum_database(sftp))
         buddy = buddy_package(records)
         owners = [record for record in records for path in owned_package_paths(record)
@@ -310,15 +313,6 @@ def backup_installation(transport, observation):
         raise Refusal('observation-unavailable') from None
     finally:
         sftp.close()
-
-
-def backup_command(command, installation):
-    return command.replace(' /opt/bin/reader-buddy ', f' {RM1_MAINTENANCE} ', 1) if installation else command
-
-
-def check_backup_observation(transport, before, installation):
-    if inspect(transport) != before or backup_installation(transport, before) != installation:
-        raise Refusal('cable-lost')
 
 
 def inspect(transport, *, include_package=False):

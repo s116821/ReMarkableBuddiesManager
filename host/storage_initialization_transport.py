@@ -7,10 +7,10 @@ import sys
 import threading
 import time
 import wired_observer as shared
+from personalization_transport import COMMAND_PREFIX, confirm_executable, select_backup_executable
 
 MAX_REQUEST = 512
 MAX_RESPONSE = 16384
-PREFIX = '/usr/bin/env -i HOME=/home/root PATH=/opt/bin:/usr/bin:/bin REMARKABLE_BUDDIES_CONFIG=/home/root/.config/remarkable-buddies/config.json /opt/bin/reader-buddy --sync-mode-operation '
 
 
 def parse(raw, limit):
@@ -117,10 +117,11 @@ def execute(transport, v, deadline=None):
     remaining()
     if before['boot_id'] != v['boot_id']:
         raise shared.Refusal('cable-lost')
-    installation = shared.backup_installation(transport, before)
+    selection = select_backup_executable(transport, before, deadline=deadline)
+    executable = selection[0]
     output = bytearray()
     try:
-        command = shared.backup_command(PREFIX + v['selector'], installation)
+        command = f"{COMMAND_PREFIX} {executable} --sync-mode-operation {v['selector']}"
         code = exchange_no_input(transport, command, deadline, output, MAX_RESPONSE)
         one_line = output.endswith(b'\n') and output.count(b'\n') == 1
         report = parse(output, MAX_RESPONSE) if code == 0 and one_line else None
@@ -128,7 +129,7 @@ def execute(transport, v, deadline=None):
             report_shape(report, v['selector'])
         status = 'reported' if report is not None else 'unsupported' if code in (2, 126, 127) else 'unavailable'
         remaining()
-        shared.check_backup_observation(transport, before, installation)
+        confirm_executable(transport, before, selection, deadline=deadline)
         remaining()
         before['_storage_initialization_raw'] = {'status': status, 'stdout_base64': base64.b64encode(output).decode('ascii') if report is not None else None}
         return before
