@@ -23,8 +23,16 @@ export async function verifyCapacitiesBrowser(root) {
     const unexpected = [], errors = [], navigation = [], responses = [];
     // Read actual received headers; Chromium adds Fetch Metadata after the
     // Playwright request interception point.
-    helper.server.on('request', request => {
+    helper.server.prependListener('request', (request, response) => {
       if (request.url?.startsWith('/manager-capacities-open?')) navigation.push(request.headers);
+      if (request.method !== 'POST' || request.url !== '/manager-capacities') return;
+      // Capture the actual helper reply before Chromium can discard it
+      // during navigation, as in the Drive recovery fixture.
+      const end = response.end;
+      response.end = function (body, ...args) {
+        responses.push({status: response.statusCode, body: body ?? ''});
+        return end.call(this, body, ...args);
+      };
     });
     context.on('page', page => page.on('pageerror', error => errors.push(error.message)));
     await context.route('**/*', async route => {
@@ -37,9 +45,6 @@ export async function verifyCapacitiesBrowser(root) {
       return route.abort();
     });
     const page = await context.newPage();
-    page.on('response', response => {
-      if (response.url() === helper.origin + '/manager-capacities') responses.push(response);
-    });
     await page.goto(helper.origin + '/preview/');
     await showPanel(page, 'product');
     await expect(page.getByTestId('capacities-auth-status')).toContainText('Reconnect your tablet');
@@ -82,12 +87,6 @@ export async function verifyCapacitiesBrowser(root) {
     assert.equal(navigation[0]['sec-fetch-site'], 'same-origin');
     assert.equal(navigation[0]['sec-fetch-mode'], 'navigate');
     assert.equal(navigation[0]['sec-fetch-dest'], 'document');
-    for (const response of responses) {
-      const body = await response.text();
-      assert.equal(body.includes(consent.searchParams.get('code_challenge')), false);
-      assert.equal(body.includes(authorization.client_id), false);
-      assert.equal(body.includes('api.capacities.io'), false);
-    }
     const callback = new URL(authorization.redirect_uri);
     callback.search = new URLSearchParams({code: 'synthetic-browser-code',
       state: consent.searchParams.get('state'), iss: authorization.issuer});
@@ -98,6 +97,19 @@ export async function verifyCapacitiesBrowser(root) {
     for (const width of [390, 1280]) {
       await page.setViewportSize({width, height: 950});
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    }
+    const replies = responses.flatMap(({body, status}) => {
+      assert.equal(typeof body, 'string');
+      assert.equal(body.includes(consent.searchParams.get('code_challenge')), false);
+      assert.equal(body.includes(authorization.client_id), false);
+      assert.equal(body.includes('api.capacities.io'), false);
+      assert.equal(body.includes('synthetic-browser-code'), false);
+      if (status !== 200) return [];
+      const frame = JSON.parse(body);
+      return [frame.state?.status ?? frame.status];
+    });
+    for (const expected of ['unconfigured', 'awaiting-consent', 'connected']) {
+      assert.ok(replies.includes(expected), `Expected Capacities reply: ${expected}`);
     }
     assert.deepEqual(unexpected, []);
     assert.deepEqual(errors, []);
