@@ -14,8 +14,11 @@ provider access.
 In **Backup & sync → Cloud backups**, use **Scan for cloud backups** with a
 connected tablet. A supported Buddy installation can list revisions from its
 verified Drive location and check the marker for the revision you select.
-The tablet performs these reads. If it needs valid authorization or
-maintenance access, Manager shows that status.
+The tablet performs these reads. If a previous-tablet backup needs Drive
+authorization, select **Verify tablet’s Drive connection**. Buddy checks its
+connection and can renew an existing grant on the tablet when maintenance is
+available. After verification, select **Scan for cloud backups** again. If
+Buddy needs a new grant, use **Connect this tablet…** in Google Drive setup.
 
 After selecting a revision, choose **Download and verify**. A packaged
 Manager with its Buddy verifier checks the complete archive in private

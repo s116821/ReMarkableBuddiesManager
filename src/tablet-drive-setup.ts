@@ -21,6 +21,7 @@ const labels: Record<TabletDriveSetupState, string> = {
   'status-observed': 'The tablet has saved Google Drive credentials. Provider connection was not checked.',
   'not-connected': 'The tablet has no saved Google Drive connection.',
   'authorization-required': 'The tablet says Google Drive needs new consent.',
+  'mode-required': 'Save Local-only in Backup setup before connecting to Google Drive.',
   'finish-unconfirmed': 'The result could not be confirmed. Check the tablet’s Drive connection before trying again.',
 };
 const checkUnavailable = 'Could not read Drive status from the tablet. Check the wired connection and that a compatible Buddy is installed.';

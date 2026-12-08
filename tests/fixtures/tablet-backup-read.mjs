@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {STAGE_INVENTORY_DOMAIN} from '../../host/isolated-stage-transport.mjs';
 import {tablet} from './first-configuration.mjs';
+import {fixture as driveSetupFixture} from './tablet-drive-setup.mjs';
 import {replacementNotebookReport} from './notebook-restore.mjs';
 import {restorePathHash} from '../../host/ordinary-restore-private.mjs';
 
@@ -253,4 +254,46 @@ export function replacementRestorePeer(fixture) {
       ordinary_restore_raw: {status: 'reported', stdout_base64: line(report).toString('base64')}};
   }
   return {runIsolatedStage, runRestore, state, snapshot: () => ({stages, restores, staged: !!receipt})};
+}
+
+export function recoveryAuthorizationFixture() {
+  const fixture = backupReadFixture(2, 'replacement');
+  const {original} = driveSetupFixture({present: true});
+  const installed = original.slot;
+  original.mode_token = token;
+  let grant, pending;
+  const checks = [];
+  const {observer} = fixture;
+  const run = observer.run;
+  observer.run = async (action, request) => {
+    if (request.selector !== 'drive-credential') return run(action, request);
+    const input = JSON.parse(Buffer.from(request.input_base64, 'base64'));
+    const expected = {control_version: 1, action: 'check-connection'};
+    if (Object.hasOwn(input, 'expected_mode')) expected.expected_mode = token;
+    assert.deepEqual(input, expected);
+    checks.push(input);
+    if (pending && input.expected_mode) await pending.promise;
+    const outcome = grant === 'absent' ? 'not-connected' : input.expected_mode ? 'verified' : 'observed';
+    if (outcome === 'verified') {
+      original.slot = {...original.slot, sha256: sha256('renewed')};
+      fixture.setScenario('available');
+    }
+    const report = {report_version: 1, action: 'check-connection', operation: null, outcome,
+      current: structuredClone(original), disk_readback_verified: true};
+    if (outcome !== 'not-connected') report.connection = {
+      account_verified: outcome === 'verified', account_label: outcome === 'verified' ? 'Synthetic account' : null,
+      backup: {mode: 'local-only', last_reported_status: null, last_reported_at_unix_seconds: null,
+        last_reported_age_seconds: null, latest_verified: null},
+    };
+    return response(report);
+  };
+  const setGrant = value => {
+    grant = value;
+    original.slot = value === 'absent' ? {kind: 'absent'} : installed;
+    fixture.setScenario('authorization-required');
+  };
+  setGrant('expired');
+  return {observer, checks, setGrant, scans: () => fixture.requests.filter(row => row.action === 'discover').length,
+    holdCheck: () => { pending = Promise.withResolvers(); },
+    finishCheck: () => { pending?.resolve(); pending = null; }};
 }

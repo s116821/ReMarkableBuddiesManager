@@ -6,7 +6,7 @@ const keys = value => value && typeof value === 'object' && !Array.isArray(value
 const refuse = () => { throw Error('Tablet Drive setup refused'); };
 const states = new Set(['none', 'authorizing', 'ready', 'verified', 'observed', 'unchanged', 'unknown',
   'unresolved', 'cancelled', 'unavailable', 'busy', 'refused', 'expired', 'capacity', 'unsupported', 'invalidated', 'recovery-required',
-  'status-verified', 'status-observed', 'not-connected', 'authorization-required', 'finish-unconfirmed']);
+  'status-verified', 'status-observed', 'not-connected', 'authorization-required', 'finish-unconfirmed', 'mode-required']);
 const same = (left, right) => left && right && left.connection_id === right.connection_id && left.boot_id === right.boot_id;
 const bytes = value => new TextEncoder().encode(JSON.stringify(value)).length;
 
@@ -17,8 +17,8 @@ export function parseTabletDriveSetupRequest(value) {
   } else if (value.action === 'cancel') {
     if (keys(value) !== 'action,reference' || !digest(value.reference)) refuse();
   } else {
-    if (!['begin', 'poll', 'confirm', 'check', 'check-connection'].includes(value.action) || !digest(value.connection_id) || !uuid(value.boot_id)) refuse();
-    if (value.action === 'check-connection') {
+    if (!['begin', 'poll', 'confirm', 'check', 'check-connection', 'verify-connection'].includes(value.action) || !digest(value.connection_id) || !uuid(value.boot_id)) refuse();
+    if (['check-connection', 'verify-connection'].includes(value.action)) {
       if (keys(value) !== 'action,boot_id,connection_id') refuse();
     } else if (value.action === 'begin') {
       if (keys(value) !== 'action,boot_id,connection_id,intent' || !['connect', 'remove'].includes(value.intent)) refuse();
@@ -79,7 +79,9 @@ export function parseTabletDriveSetupResult(value, request) {
   if (setup.state === 'ready' && references.has(setup.reference)) refuse();
   if (request.reference && setup.reference !== null && setup.reference !== request.reference) refuse();
   if (['status-verified', 'status-observed', 'not-connected'].includes(setup.state) &&
-      (!['poll', 'check-connection'].includes(request.action) || setup.intent !== 'connect')) refuse();
+      (!['poll', 'check-connection', 'verify-connection'].includes(request.action) || setup.intent !== 'connect')) refuse();
+  if (request.action === 'check-connection' && setup.state === 'status-verified' ||
+      setup.state === 'mode-required' && request.action !== 'verify-connection') refuse();
   if (request.action === 'retained' && (setup.state !== 'none' || setup.reference !== null || value.status !== 'unconfigured')) refuse();
   return value;
 }

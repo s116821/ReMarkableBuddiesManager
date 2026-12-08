@@ -1083,11 +1083,24 @@
       <div class="my-3 flex flex-wrap gap-3">
         <button class="ui-button ui-button-secondary" type="button" (click)="app.scanCloudBackups()" [disabled]="!app.canBrowseCloudBackups()">Scan for cloud backups</button>
         <button class="ui-button ui-button-secondary" type="button" (click)="app.openArchiveRestore()">Restore an archive already on this tablet</button>
-        @if (app.cloudBackup().busy || app.cloudBackup().backups.length) {
+        @if (app.cloudBackup().busy ? app.cloudBackup().driveAction !== 'verify' : app.cloudBackup().backups.length) {
           <button class="ui-button ui-button-secondary" type="button" (click)="app.clearCloudBackups()">{{ app.cloudBackup().busy ? 'Cancel backup check' : 'Clear backup results' }}</button>
         }
       </div>
       <p role="status" data-testid="cloud-backup-status">{{ app.cloudBackup().message }}</p>
+      @switch (app.cloudBackup().driveAction) {
+        @case ('verify') {
+          @if (app.host.tabletDriveSetup) {
+            <button class="ui-button ui-button-secondary my-2" type="button" (click)="app.verifyCloudBackupDrive()" [disabled]="!app.canBrowseCloudBackups() || !app.canSetupTabletDrive()">Verify tablet’s Drive connection</button>
+          }
+        }
+        @case ('connect') {
+          <button class="ui-button ui-button-secondary my-2" type="button" (click)="app.navigate('backup', 'account')">Go to Google Drive setup</button>
+        }
+        @case ('setup') {
+          <button class="ui-button ui-button-secondary my-2" type="button" (click)="app.navigate('backup', 'setup')">Go to Backup setup</button>
+        }
+      }
       @if (app.cloudBackup().cleanupPending) {
         <p role="alert" class="ui-warning">Manager could not confirm removal of the temporary backup files.</p>
       }

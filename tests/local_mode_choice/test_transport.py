@@ -267,7 +267,12 @@ class Transport(unittest.TestCase):
         check = {'control_version': 1, 'action': 'check-connection'}
         status = dict(verified, action='check-connection', operation=None, outcome='observed',
                       connection=dict(connection, account_verified=False, account_label=None))
-        for body, report in [(begin, ready), (finish, verified), (check, status)]:
+        scoped_check = dict(check, expected_mode=ORIGINAL['expected'])
+        scoped_reply = dict(verified, action='check-connection', operation=None)
+        missing = drive_report('check-connection', 'not-connected', DRIVE_ORIGINAL)
+        missing['operation'] = None
+        for body, report in [(begin, ready), (finish, verified), (check, status), (scoped_check, scoped_reply),
+                             (scoped_check, status), (scoped_check, missing)]:
             raw = json.dumps(body).encode()
             reply = json.dumps(report).encode() + b'\n'
             transport, channel = self.channel(reply)
@@ -288,7 +293,10 @@ class Transport(unittest.TestCase):
         with self.assertRaises(ValueError):
             q.drive_request(json.dumps(dict(finish, verifier='unapproved')).encode())
         with self.assertRaises(ValueError):
-            q.drive_request(json.dumps(dict(check, expected_mode=ORIGINAL['expected'])).encode())
+            q.drive_report(scoped_reply, q.drive_request(json.dumps(check).encode()))
+        with self.assertRaises(ValueError):
+            q.drive_report(dict(scoped_reply, current=dict(current, mode_token={'actor': BOOT, 'sha256': 'b' * 64})),
+                           q.drive_request(json.dumps(scoped_check).encode()))
         with self.assertRaises(ValueError):
             q.drive_report(dict(status, connection=connection), q.drive_request(json.dumps(check).encode()))
 

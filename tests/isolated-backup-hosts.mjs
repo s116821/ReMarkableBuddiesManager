@@ -138,6 +138,7 @@ async function verifyTabletCatalogue(page, app) {
   await expect(scan).toHaveCount(0);
   await expect(revisions).toHaveCount(0);
   if (hasOracle) await verifyReplacementRecovery(page, app, members);
+  if (packaged) await verifyRecoveryAuthorization(page, app);
 }
 
 async function verifyReplacementRecovery(page, app, members) {
@@ -211,6 +212,73 @@ async function verifyReplacementRecovery(page, app, members) {
   await disconnectFor(page, 'cloud');
   await expect(button('Scan for cloud backups')).toHaveCount(0);
   console.log('Restored the exact selected historical package via explicit version-3 Preview, Confirm and Status');
+}
+
+async function verifyRecoveryAuthorization(page, app) {
+  await app.evaluate((_electron, fixturePath) => {
+    const require = process.mainModule.require.bind(process.mainModule);
+    const path = require('node:path');
+    const {WiredObserver} = require(path.join(process.resourcesPath, 'host', 'observer.mjs'));
+    const fixture = require(fixturePath).recoveryAuthorizationFixture();
+    globalThis.recoveryDriveFixture = fixture;
+    WiredObserver.prototype.observe = fixture.observer.observe;
+    WiredObserver.prototype.run = fixture.observer.run;
+  }, path.resolve('tests/fixtures/tablet-backup-read.mjs'));
+
+  const button = name => page.getByRole('button', {name, exact: true});
+  const status = page.getByTestId('cloud-backup-status');
+  const verify = button('Verify tablet’s Drive connection');
+  const scan = button('Scan for cloud backups');
+  const snapshot = () => app.evaluate(() => {
+    const fixture = globalThis.recoveryDriveFixture;
+    return {scans: fixture.scans(), checks: fixture.checks.map(check => Object.hasOwn(check, 'expected_mode'))};
+  });
+  await readTabletFor(page, 'drive');
+  await button('Check tablet’s Drive connection').click();
+  await expect(page.getByTestId('tablet-drive-status')).toContainText('Provider connection was not checked');
+  assert.deepEqual(await snapshot(), {scans: 0, checks: [false]});
+  await showPanel(page, 'cloud');
+  await expect(verify).toHaveCount(0);
+  await scan.click();
+  await expect(verify).toBeEnabled();
+  await verify.click();
+  await expect(status).toHaveText('The tablet verified its Google Drive connection. Scan for cloud backups again.');
+  await expect(verify).toHaveCount(0);
+  assert.deepEqual(await snapshot(), {scans: 1, checks: [false, true]});
+  await scan.click();
+  await expect(status).toHaveText('Choose a previous tablet backup.');
+  await expect(verify).toHaveCount(0);
+
+  await app.evaluate(() => globalThis.recoveryDriveFixture.setGrant('absent'));
+  await scan.click();
+  await verify.click();
+  await expect(status).toHaveText('Connect this tablet to Google Drive, then return here to scan for backups.');
+  await button('Go to Google Drive setup').click();
+  await expect(button('Connect this tablet…')).toBeVisible();
+  assert.deepEqual(await snapshot(), {scans: 3, checks: [false, true, true]});
+
+  await app.evaluate(() => {
+    globalThis.recoveryDriveFixture.setGrant('expired');
+    globalThis.recoveryDriveFixture.holdCheck();
+  });
+  await showPanel(page, 'cloud');
+  await scan.click();
+  await verify.click();
+  await expect.poll(snapshot).toEqual({scans: 4, checks: [false, true, true, true]});
+  try {
+    await expect(status).toHaveText('Verifying the tablet’s Google Drive connection…');
+    await disconnectFor(page, 'cloud');
+    await expect(verify).toHaveCount(0);
+    await expect(scan).toHaveCount(0);
+  } finally {
+    await app.evaluate(() => globalThis.recoveryDriveFixture.finishCheck());
+  }
+  await readTabletFor(page, 'cloud');
+  await expect(verify).toHaveCount(0);
+  await expect(status).toHaveText('Scan for isolated Buddy backups.');
+  assert.deepEqual(await snapshot(), {scans: 4, checks: [false, true, true, true]});
+  await disconnectFor(page, 'cloud');
+  console.log('Verified explicit tablet-owned Drive renewal, absent-grant guidance and disconnect without an automatic scan');
 }
 
 async function isolate(context, origin) {

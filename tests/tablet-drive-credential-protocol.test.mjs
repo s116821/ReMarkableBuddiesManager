@@ -109,3 +109,16 @@ test('supports sanitized refusals and rejects false evidence and incomplete fram
     assert.throws(() => parseTabletDriveReport(raw, create), refused);
   }
 });
+
+test('only a mode-scoped Drive connection check accepts a provider-verified account', () => {
+  const read = {control_version: 1, action: 'check-connection'};
+  const scoped = {...read, expected_mode: mode_token};
+  const report = {...response('check-connection', 'verified', {...original, slot: installed}),
+    connection: {account_verified: true, account_label: 'Synthetic account',
+      backup: {mode: 'local-only', last_reported_status: null, last_reported_at_unix_seconds: null,
+        last_reported_age_seconds: null, latest_verified: null}}};
+  assert.deepEqual(parseTabletDriveReport(report, scoped), report);
+  assert.throws(() => parseTabletDriveReport(report, read));
+  assert.throws(() => parseTabletDriveReport(report, {...scoped, expected_mode: {...mode_token, sha256: 'b'.repeat(64)}}));
+  assert.throws(() => parseTabletDriveReport({...report, connection: {...report.connection, account_verified: false}}, scoped));
+});

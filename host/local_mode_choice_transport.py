@@ -180,7 +180,10 @@ def drive_request(body):
     value = parse(body, MAX_DRIVE_INPUT)
     action = value.get('action') if isinstance(value, dict) else None
     if isinstance(action, str) and action in DRIVE_CONSENT_FIELDS:
-        exact(value, 'action control_version ' + DRIVE_CONSENT_FIELDS[action])
+        fields = 'action control_version ' + DRIVE_CONSENT_FIELDS[action]
+        if action == 'check-connection' and 'expected_mode' in value:
+            fields += ' expected_mode'
+        exact(value, fields)
         if 'expected_mode' in value:
             drive_token(value['expected_mode'])
         if 'operation' in value:
@@ -291,8 +294,9 @@ def drive_consent_report(report, expected):
             or action == 'cancel-consent' and outcome == 'no-pending-consent'):
         drive_check(current is None and verified is False)
         return
-    drive_check(verified is True and (outcome == DRIVE_CONSENT_EVIDENCE[action]
-                or action == 'check-connection' and outcome == 'not-connected'))
+    check_outcome = action == 'check-connection' and (
+        outcome == 'not-connected' or outcome == 'verified' and expected['expected_mode'] is not None)
+    drive_check(verified is True and (outcome == DRIVE_CONSENT_EVIDENCE[action] or check_outcome))
     drive_original(current)
     if expected['expected_mode'] is not None:
         drive_check(current['mode_token'] == expected['expected_mode'])

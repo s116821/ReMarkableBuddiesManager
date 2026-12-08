@@ -1102,6 +1102,18 @@ export class App implements OnDestroy {
     catch { return this.cloudBackupController.clear('Read tablet state again before checking cloud backups.'); }
     if (this.connection().observation === tablet && this.canBrowseCloudBackups()) await this.cloudBackupController.scan();
   }
+  async verifyCloudBackupDrive() {
+    const tablet = this.connection().observation;
+    const invoke = this.host.tabletDriveSetup;
+    if (!tablet || !invoke || !this.canBrowseCloudBackups() || !this.canSetupTabletDrive()) return;
+    const {connection_id, boot_id} = tablet;
+    await this.cloudBackupController.verifyDrive(async current => {
+      await this.connectionController.pauseObservation();
+      if (!current() || this.connection().observation !== tablet || !this.isView('backup', 'cloud') || !this.canSetupTabletDrive()) return;
+      const result = await invoke({action: 'verify-connection', connection_id, boot_id});
+      return result.tablet_drive.state;
+    });
+  }
   chooseCloudBackupSource(reference: string) {
     if (this.canBrowseCloudBackups()) void this.cloudBackupController.chooseSource(reference);
   }
