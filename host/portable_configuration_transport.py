@@ -8,7 +8,7 @@ import sys
 import threading
 import time
 import wired_observer as shared
-from personalization_transport import COMMAND_PREFIX, confirm_executable, select_executable
+from personalization_transport import COMMAND_PREFIX, confirm_executable, select_backup_executable
 from ordinary_export_transport import parse, exact, digest, uuid
 
 MAX_REQUEST = 360448
@@ -111,7 +111,8 @@ def execute(transport, v, deadline=None, *, command_for=None, report_limit=None,
     selector = v['selector']
     executable = None
     if command_for is None:
-        executable = select_executable(transport, before['service']['LoadState'], deadline=deadline)
+        selection = select_backup_executable(transport, before, deadline=deadline)
+        executable = selection[0]
         if selector == 'export':
             command = f'{EXPORT_PREFIX} {executable} --export-portable-configuration {CONFIG}'
         else:
@@ -176,7 +177,7 @@ def execute(transport, v, deadline=None, *, command_for=None, report_limit=None,
         status = 'reported' if report is not None else 'unsupported' if code in (2, 126, 127) else 'unavailable'
         remaining()
         if executable is not None:
-            confirm_executable(transport, before, executable, deadline=deadline)
+            confirm_executable(transport, before, selection, deadline=deadline)
         elif shared.inspect(transport) != before:
             raise shared.Refusal('cable-lost')
         remaining()

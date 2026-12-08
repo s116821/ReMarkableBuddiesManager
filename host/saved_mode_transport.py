@@ -6,7 +6,7 @@ import sys
 import threading
 import time
 import wired_observer as shared
-from personalization_transport import COMMAND_PREFIX, confirm_executable, select_executable
+from personalization_transport import COMMAND_PREFIX, confirm_executable, select_backup_executable
 
 MAX_REQUEST = 256
 MAX_RESPONSE = 16384
@@ -40,7 +40,8 @@ def execute(transport, v):
     before = shared.inspect(transport)
     if before['boot_id'] != v['boot_id']:
         raise shared.Refusal('cable-lost')
-    executable = select_executable(transport, before['service']['LoadState'])
+    selection = select_backup_executable(transport, before)
+    executable = selection[0]
     channel = transport.open_session(timeout=2)
     try:
         channel.settimeout(2)
@@ -69,7 +70,7 @@ def execute(transport, v):
         one_line = output.endswith(b'\n') and output.count(b'\n') == 1
         report = parse(output, MAX_RESPONSE) if code == 0 and one_line else None
         status = 'reported' if report is not None else 'unsupported' if code in (2, 126, 127) else 'unavailable'
-        confirm_executable(transport, before, executable)
+        confirm_executable(transport, before, selection)
         before['_saved_mode'] = {'status': status, 'report': report}
         return before
     finally:

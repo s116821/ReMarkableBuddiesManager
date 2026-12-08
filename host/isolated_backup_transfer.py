@@ -6,7 +6,7 @@ import threading
 import time
 
 import wired_observer as shared
-from personalization_transport import COMMAND_PREFIX, confirm_executable, select_executable
+from personalization_transport import COMMAND_PREFIX, confirm_executable, select_backup_executable
 from isolated_stage_transport import remaining, send
 from local_mode_choice_transport import backup_read_request, digest, exact, parse, uuid
 
@@ -37,7 +37,8 @@ def execute(transport, value, deadline, output):
     before = shared.inspect(transport)
     if before['boot_id'] != value['boot_id']:
         raise shared.Refusal('cable-lost')
-    executable = select_executable(transport, before['service']['LoadState'], deadline=deadline)
+    selection = select_backup_executable(transport, before, deadline=deadline)
+    executable = selection[0]
     budget = int(remaining(deadline) * 1000) - 1500
     if budget < 1:
         raise shared.Refusal('timeout')
@@ -71,7 +72,7 @@ def execute(transport, value, deadline, output):
                 time.sleep(.01)
         status = channel.recv_exit_status()
         remaining(deadline)
-        confirm_executable(transport, before, executable, deadline=deadline)
+        confirm_executable(transport, before, selection, deadline=deadline)
         remaining(deadline)
         if count == 0 and status in (2, 126, 127):
             # Old executables reject the fixed selector before producing stdout.
