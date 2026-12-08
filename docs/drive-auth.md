@@ -22,9 +22,17 @@ Manager with its Buddy verifier checks the complete archive in private
 temporary storage. It reports whether the backup omitted any media.
 You can review included preferences before applying them.
 
-Data restore requires an initialized, compatible destination in Local-only
-mode or with no saved mode. **Export & restore** is available for compatible
-archives you already have. Earlier desktop grants are left untouched.
+To recover a previous tablet’s Buddy notebook data, connect the replacement by
+USB and connect its Buddy installation to the same Google account with the
+same supported Buddy app registration. With empty, initialized Buddy storage
+in Local-only mode or with no saved mode, scan for backups and choose
+**Browse revisions** on the previous backup. Select a revision and download
+it. **Preview backup data restore** appears when Manager verifies a compatible
+data-only notebook package with complete media. Review the preview, then
+choose **Confirm notebook restore**. The replacement keeps its own identity,
+storage mode and saved settings.
+
+[Restore a local archive or check an unconfirmed result](ordinary-restore.md)
 
 ## Connect a supported tablet
 

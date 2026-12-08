@@ -82,8 +82,9 @@ function inventory(bytes) {
     require(objectRef(ref, MAX_OBJECT) && !lexicalRefusals.has(ref) && !seen.has(ref.sha256));
     seen.add(ref.sha256);
   }
-  return {format: manifest.format, originActor: notebook ? manifest.origin_actor : null, objects: manifest.objects, manifests: manifest.manifests.length,
-    completeMedia: manifest.complete_media};
+  return {format: manifest.format, originActor: notebook ? manifest.origin_actor : null,
+    originGeneration: notebook ? manifest.origin_generation : null, objects: manifest.objects,
+    manifests: manifest.manifests.length, completeMedia: manifest.complete_media};
 }
 
 function objectIdentity(value, root, ref) {
@@ -128,7 +129,7 @@ function capture({operation, reference, selection}) {
     objectRef(selection.components?.preferences, MAX_PREFERENCES, 1), 'invalidated');
   require(connected ? selection.reference === reference :
     providerId(selection.root?.id) && basicUuid(selection.root.backup) && providerId(selection.marker.id), 'invalidated');
-  return {...structuredClone({root: selection.root, marker: selection.marker, components: selection.components}),
+  return {...structuredClone({root: selection.root, marker: selection.marker, components: selection.components, recovery: selection.recovery}),
     markerBytes: Buffer.from(selection.markerBytes), signal: selection.signal,
     transfer: connected ? selection.transfer : null};
 }
@@ -314,6 +315,11 @@ export class IsolatedBackupDownload {
       require(frame.payload_bytes >= fixedBytes);
       await this.#openStage(job, frame.payload_bytes);
       const manifest = inventory(await this.#write(job, 'data/backup.json', data, () => member(data), true));
+      if (selection.recovery) {
+        const {origin, destinationMode} = selection.recovery;
+        require(manifest.format === 6 && manifest.completeMedia && manifest.originActor === origin.actor &&
+          manifest.originGeneration === origin.generation && manifest.originActor !== destinationMode.actor);
+      }
       require(frame.object_count === manifest.objects.length &&
         frame.payload_bytes === fixedBytes + manifest.objects.reduce((total, ref) => total + ref.bytes, 0));
       const objects = [...manifest.objects].sort((left, right) => left.sha256 < right.sha256 ? -1 : 1);
@@ -366,6 +372,7 @@ export class IsolatedBackupDownload {
         ...this.#options(job, MAX_MARKER)});
       await this.#authority(job);
       const inspection = inspectReport(result, selection, manifest);
+      if (selection.recovery) inspection.replacement = true;
       require(await job.stage.assertOwned(job.files.map(file => file.name), this.#options(job, 0)) === true);
       await this.#authority(job);
       this.#check(job);
@@ -470,7 +477,8 @@ export class IsolatedBackupDownload {
           return reading;
         };
         try {
-          await consume({operation, reference, inspection: {...job.inspection}, originActor: job.originActor, files, components, readFile, ...this.#options(job, 0)});
+          await consume({operation, reference, inspection: {...job.inspection}, originActor: job.originActor,
+            replacementMode: job.selection.recovery?.destinationMode, files, components, readFile, ...this.#options(job, 0)});
         } finally {
           reader.abort();
           if (reading) {

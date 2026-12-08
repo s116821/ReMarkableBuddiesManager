@@ -1,4 +1,5 @@
-import {randomUUID} from 'node:crypto';
+import {randomBytes, randomUUID} from 'node:crypto';
+import {basicUuid} from './basic-settings-protocol.mjs';
 import {MaintenanceIO} from './maintenance-io.mjs';
 import {localModeDigest as digest, parseLocalModeReport} from './local-mode-choice-protocol.mjs';
 import {validateResult} from './observation-protocol.mjs';
@@ -40,6 +41,38 @@ function revision(value) {
   return value;
 }
 
+function recoverySource(value) {
+  if (keys(value) !== 'backup,device,reference' || !basicUuid(value.backup) ||
+      !basicUuid(value.device) || !digest(value.reference)) fail();
+  return value;
+}
+
+function pageEntries(value, field, validate) {
+  const entries = value[field];
+  if (!Array.isArray(entries) || entries.length > PAGE_SIZE) fail();
+  entries.forEach(validate);
+  if (value.next_cursor !== null && (entries.length !== PAGE_SIZE ||
+      value.next_cursor !== entries.at(-1).reference)) fail();
+}
+
+function recoveryReceipt(value, request, source, actor) {
+  if (request.action === 'discover') {
+    if (keys(value) !== 'action,next_cursor,operation,outcome,sources' || value.outcome !== 'recovery-sources') fail();
+    pageEntries(value, 'sources', recoverySource);
+    return value;
+  }
+  const actual = recoverySource(value.source);
+  if (!source || actual.reference !== source.reference || actual.backup !== source.backup || actual.device !== source.device) fail();
+  if (request.action === 'list') {
+    if (keys(value) !== 'action,next_cursor,operation,outcome,revisions,source' || value.outcome !== 'recovery-listed') fail();
+    pageEntries(value, 'revisions', revision);
+  } else if (keys(value) !== 'action,data_backup,marker_b64,operation,origin,outcome,portable_configuration,revision,source' ||
+      value.outcome !== 'recovery-selected' || revision(value.revision).reference !== request.revision ||
+      keys(value.origin) !== 'actor,generation' || !basicUuid(value.origin.actor) ||
+      !basicUuid(value.origin.generation) || value.origin.actor === actor) fail();
+  return value;
+}
+
 function disposition(status) {
   if (status === 'busy') fail('tablet-busy');
   if (status === 'conflict') fail('invalidated');
@@ -47,7 +80,7 @@ function disposition(status) {
   fail('unavailable');
 }
 
-function receipt(report, request, snapshot) {
+function receipt(report, request, snapshot, source) {
   const nested = Object.hasOwn(report, 'isolated_backup_read');
   if (keys(report) !== (nested ? 'activation_performed,data,incomplete,isolated_backup_read,operation,report_version,status' :
     'activation_performed,data,incomplete,operation,report_version,status') ||
@@ -56,6 +89,8 @@ function receipt(report, request, snapshot) {
     report.incomplete !== ['unavailable', 'failed'].includes(report.status)) fail();
   if (!nested) {
     if (report.status === 'ok') fail();
+    // Legacy tablets refuse the discover selector's request body.
+    if (request.action === 'discover' && report.status === 'invalid-input') fail('unsupported');
     disposition(report.status);
   }
   const value = report.isolated_backup_read;
@@ -66,13 +101,11 @@ function receipt(report, request, snapshot) {
     if (report.status === 'unavailable' && value.outcome === 'authorization-required') fail('authorization-required');
     fail();
   }
+  if (request.recovery) return recoveryReceipt(value, request, source, request.expected_mode.actor);
   if (!sameBackup(value, snapshot)) fail();
   if (request.action === 'list') {
-    if (keys(value) !== 'action,backup,device,epoch,next_cursor,operation,outcome,revisions' || value.outcome !== 'listed' ||
-        !Array.isArray(value.revisions) || value.revisions.length > PAGE_SIZE) fail();
-    value.revisions.forEach(revision);
-    if (value.next_cursor !== null && (value.revisions.length !== PAGE_SIZE ||
-        value.next_cursor !== value.revisions.at(-1).reference)) fail();
+    if (keys(value) !== 'action,backup,device,epoch,next_cursor,operation,outcome,revisions' || value.outcome !== 'listed') fail();
+    pageEntries(value, 'revisions', revision);
   } else {
     if (keys(value) !== 'action,backup,data_backup,device,epoch,marker_b64,operation,outcome,portable_configuration,revision' ||
         value.outcome !== 'selected' || revision(value.revision).reference !== request.revision) fail();
@@ -85,6 +118,8 @@ function receipt(report, request, snapshot) {
 class TabletBackupReader {
   #snapshot = null;
   #revisions = new Map();
+  #sources = new Map();
+  #source = null;
   #selected = null;
 
   constructor(observer, io, target, signal, current) {
@@ -136,7 +171,37 @@ class TabletBackupReader {
   #read(action, operation, fields, deadline) {
     const {mode, token} = this.#snapshot;
     const request = {control_version: 1, operation, action, expected_mode: token, ...fields};
-    return this.#raw(SELECTOR, request, deadline).then(report => receipt(report, request, mode));
+    if (action === 'discover') request.recovery = {};
+    else if (this.#source) request.recovery = {source_reference: this.#source.reference};
+    return this.#raw(SELECTOR, request, deadline).then(report => receipt(report, request, mode, this.#source));
+  }
+
+  async #pages(action, field, operation, deadline) {
+    const entries = new Map();
+    let cursor = null;
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const result = await this.#read(action, operation, cursor ? {cursor} : {}, deadline);
+      if (cursor && result[field].length === 0) fail('incomplete');
+      for (const row of result[field]) {
+        if (entries.has(row.reference)) fail('invalid');
+        entries.set(row.reference, row);
+      }
+      cursor = result.next_cursor;
+      if (cursor === null) return entries;
+    }
+    fail('incomplete');
+  }
+
+  async #list(operation, deadline) {
+    const entries = await this.#pages('list', 'revisions', operation, deadline);
+    this.#revisions = entries;
+    if (entries.size === 0) return scanResult('empty');
+    const {backup, device} = this.#source ?? this.#snapshot.mode;
+    const revisions = [...entries.values()].reverse().map((row, index, all) => ({
+      reference: row.reference, sha256: row.marker_sha256, predecessorReference: all[index - 1]?.reference ?? null,
+      newestObserved: index === all.length - 1,
+    }));
+    return scanResult('observed', [{backup, device, revisions}]);
   }
 
   async inspect() {
@@ -144,29 +209,28 @@ class TabletBackupReader {
       return await this.#owned(async (operation, deadline) => {
         const mode = parseLocalModeReport(await this.#raw('inspect', null, deadline), 'inspect');
         if (mode.status !== 'ok') disposition(mode.status);
-        if (mode.current.kind !== 'isolated-backup') fail('mode-required');
         this.#snapshot = {mode: mode.current, token: mode.token};
-        const entries = new Map();
-        let cursor = null;
-        for (let page = 0; page < MAX_PAGES; page++) {
-          const result = await this.#read('list', operation, cursor ? {cursor} : {}, deadline);
-          if (cursor && result.revisions.length === 0) fail('incomplete');
-          for (const row of result.revisions) {
-            if (entries.has(row.reference)) fail('invalid');
-            entries.set(row.reference, row);
-          }
-          cursor = result.next_cursor;
-          if (cursor === null) break;
-        }
-        if (cursor !== null) fail('incomplete');
-        this.#revisions = entries;
-        if (entries.size === 0) return scanResult('empty');
-        const {backup, device} = this.#snapshot.mode;
-        const revisions = [...entries.values()].reverse().map((row, index, all) => ({
-          reference: row.reference, sha256: row.marker_sha256, predecessorReference: all[index - 1]?.reference ?? null,
-          newestObserved: index === all.length - 1,
-        }));
-        return scanResult('observed', [{backup, device, revisions}]);
+        if (mode.current.kind === 'isolated-backup') return this.#list(operation, deadline);
+        if (!['local-only', 'unconfigured'].includes(mode.current.kind)) fail('mode-required');
+        const sources = await this.#pages('discover', 'sources', operation, deadline);
+        const summaries = [...sources.values()].map(source => {
+          const reference = randomBytes(32).toString('hex');
+          this.#sources.set(reference, source);
+          return {backup: source.backup, device: source.device, reference, revisions: []};
+        });
+        return summaries.length ? scanResult('sources', summaries) : scanResult('empty');
+      });
+    } catch (error) { return scanResult(error instanceof ReadFailure ? error.message : 'invalid'); }
+  }
+
+  async inspectSource(reference) {
+    try {
+      return await this.#owned((operation, deadline) => {
+        const source = this.#sources.get(reference);
+        if (!source) fail('invalidated');
+        this.#sources.clear();
+        this.#source = source;
+        return this.#list(operation, deadline);
       });
     } catch (error) { return scanResult(error instanceof ReadFailure ? error.message : 'invalid'); }
   }
@@ -185,11 +249,16 @@ class TabletBackupReader {
           for (const [expected, reported] of [[components.data, result.data_backup], [components.preferences, result.portable_configuration]]) {
             if (keys(reported) !== 'bytes,sha256' || reported.bytes !== expected.bytes || reported.sha256 !== expected.sha256) fail();
           }
+          const {device, backup} = result.source ?? result;
+          const scope = this.#source
+            ? {recovery: {sourceReference: this.#source.reference, origin: result.origin, destinationMode: this.#snapshot.token}}
+            : {epoch: result.epoch};
           this.#selected = {reference, deadline: performance.now() + SELECTION_MS, markerBytes: Buffer.from(marker),
             components, marker: {bytes: marker.length, sha256: original.marker_sha256},
-            device: result.device, backup: result.backup, epoch: result.epoch};
+            device, backup, ...scope};
         } finally { marker.fill(0); }
-        return selectionResult('selected', {backup: result.backup, device: result.device, reference, sha256: original.marker_sha256});
+        const {backup, device} = this.#selected;
+        return selectionResult('selected', {backup, device, reference, sha256: original.marker_sha256});
       });
     } catch (error) {
       return selectionResult(error instanceof ReadFailure ? error.message : error.message === 'unsupported' ? 'unsupported' : 'invalid');
@@ -232,6 +301,8 @@ class TabletBackupReader {
     this.#dropSelection();
     this.#snapshot = null;
     this.#revisions.clear();
+    this.#sources.clear();
+    this.#source = null;
   }
 }
 

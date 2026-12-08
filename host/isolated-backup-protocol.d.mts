@@ -6,10 +6,10 @@ export const ISOLATED_BACKUP_RESPONSE_BYTES: number;
 export const BACKUP_PREFERENCES_RESPONSE_BYTES: number;
 export type IsolatedBackupRequest =
   | {version: 1; action: 'scan'}
-  | {version: 1; action: 'select'; inspection: string; choice: string}
+  | {version: 1; action: 'select' | 'choose-source'; inspection: string; choice: string}
   | {version: 1; action: 'download'; operation: string; reference: string}
   | {version: 1; action: 'status' | 'cancel'; operation: string};
-export type IsolatedBackupStatus = 'scanning' | 'selecting' | 'observed' | 'empty' | 'selected' |
+export type IsolatedBackupStatus = 'scanning' | 'selecting' | 'sources' | 'observed' | 'empty' | 'selected' |
   'unqualified' | 'unavailable' | 'invalid' | 'incomplete' | 'invalidated' | 'unsupported' | 'busy' |
   'tablet-busy' | 'authorization-required' | 'mode-required';
 export interface IsolatedBackupRevision {
@@ -18,7 +18,7 @@ export interface IsolatedBackupRevision {
   predecessorReference: string | null;
   newestObserved: boolean;
 }
-export interface IsolatedBackupSummary {backup: string; device: string; revisions: IsolatedBackupRevision[]}
+export interface IsolatedBackupSummary {backup: string; device: string; reference?: string; revisions: IsolatedBackupRevision[]}
 export interface IsolatedBackupSelection {reference: string; backup: string; device: string; sha256: string}
 export interface IsolatedBackupBrowseResult {
   version: 1;
@@ -32,6 +32,7 @@ export type IsolatedBackupDownloadStatus = 'downloading' | 'verified' | 'unavail
   'unsupported' | 'unqualified' | 'authorization-required' | 'tablet-busy';
 export interface IsolatedBackupInspection {
   format?: 6;
+  replacement?: true;
   markerSha256: string;
   manifests: number;
   objects: number;

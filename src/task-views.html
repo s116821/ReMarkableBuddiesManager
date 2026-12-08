@@ -1052,7 +1052,7 @@
     } @else if (!app.host.isolatedBackup) {
       <p>This Manager host cannot check cloud backups.</p>
     } @else {
-      <p>Check the connected tablet’s Google Drive backup and choose a revision.</p>
+      <p>Use the connected tablet’s Google Drive connection to find a backup and choose a revision.</p>
       <div class="my-3 flex flex-wrap gap-3">
         <button class="ui-button ui-button-secondary" type="button" (click)="app.scanCloudBackups()" [disabled]="!app.canBrowseCloudBackups()">Scan for cloud backups</button>
         <button class="ui-button ui-button-secondary" type="button" (click)="app.openArchiveRestore()">Restore an archive already on this tablet</button>
@@ -1066,10 +1066,13 @@
       }
       @if (app.cloudBackup().backups.length) {
         <ul class="my-3 space-y-4" data-testid="cloud-backup-list">
-          @for (backup of app.cloudBackup().backups; track backup.backup) {
+          @for (backup of app.cloudBackup().backups; track backup.reference ?? backup.backup) {
             <li class="wrap-anywhere">
               <p class="font-semibold">Backup {{ backup.backup }}</p>
               <p class="text-sm text-muted">Device {{ backup.device }}</p>
+              @if (backup.reference; as source) {
+                <button class="ui-button ui-button-secondary mt-2" type="button" (click)="app.chooseCloudBackupSource(source)" [disabled]="!app.canBrowseCloudBackups()">Browse revisions</button>
+              }
               <ul class="mt-2 space-y-2">
                 @for (revision of backup.revisions.slice().reverse(); track revision.reference) {
                   <li class="flex flex-wrap items-center gap-2">
@@ -1095,7 +1098,11 @@
           @if (app.cloudBackup().previewAvailable && inspection.declaredSettings > 0) {
             <button class="ui-button ui-button-secondary" type="button" (click)="app.reviewCloudBackupPreferences()" [disabled]="!app.canBrowseCloudBackups() || !app.portableAvailable()">Review backup preferences</button>
           }
-          <p>Buddy data restore requires a tablet in Local-only mode or with no saved mode.</p>
+          @if (inspection.replacement && app.cloudBackup().previewAvailable) {
+            <button class="ui-button ui-button-primary" type="button" (click)="app.reviewReplacementBackup()" [disabled]="!app.canReviewReplacementBackup()">Preview backup data restore</button>
+          } @else if (!inspection.replacement) {
+            <p>Buddy data restore requires a tablet in Local-only mode or with no saved mode.</p>
+          }
         }
       }
     }

@@ -153,11 +153,15 @@ export class IsolatedBackupHost {
       return reply('invalidated');
     }
 
+    if (action === 'choose-source' && (this.#scan?.status !== 'sources' ||
+        request.inspection !== this.#scan.operation || !this.#scan.backups.some(backup => backup.reference === request.choice))) {
+      return reply('invalidated');
+    }
     const attempt = {id: randomBytes(32).toString('hex'), controller: new AbortController(), request};
-    const initial = reply(action === 'scan' ? 'scanning' : 'selecting', attempt.id);
+    const initial = reply(action === 'select' ? 'selecting' : 'scanning', attempt.id);
     this.#retireDownload();
-    if (action === 'scan') {
-      this.#discardSession();
+    if (action !== 'select') {
+      if (action === 'scan') this.#discardSession();
       this.#selection = null;
       this.#scan = initial;
     } else {
@@ -176,6 +180,9 @@ export class IsolatedBackupHost {
       if (this.#active !== attempt) return;
       if (attempt.request.action === 'scan') {
         result = await this.#inspect(attempt);
+      } else if (attempt.request.action === 'choose-source') {
+        const scan = await this.#session.reader.inspectSource(attempt.request.choice);
+        result = reply(scan.status, attempt.id, scan.backups);
       } else {
         const selected = await this.#session.reader.select(attempt.request.choice);
         result = reply(selected.status, attempt.id, [], selected.selection);
@@ -187,9 +194,9 @@ export class IsolatedBackupHost {
       result = reply('unavailable', attempt.id);
     }
 
-    if (attempt.request.action === 'scan') {
+    if (attempt.request.action !== 'select') {
       this.#scan = result;
-      if (result.status !== 'observed' && result.status !== 'empty') this.#discardSession();
+      if (!['observed', 'empty', 'sources'].includes(result.status)) this.#discardSession();
     } else {
       this.#selection = result;
       if (result.status !== 'selected') {
@@ -248,6 +255,10 @@ export class IsolatedBackupHost {
       !download.retirement && download.result.status === 'verified' && !download.handoff &&
       (format === undefined || (download.result.inspection.format ?? 1) === format &&
         (format !== 6 || download.result.inspection.completeMedia));
+  }
+
+  canRestoreReplacement(operation, reference) {
+    return this.canHandoff(operation, reference, 6) && this.#download.result.inspection.replacement === true;
   }
 
   takeVerifiedHandoff(operation, reference) {

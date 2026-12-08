@@ -24,12 +24,13 @@ const previewLabels: Record<BackupPreferencesResult['status'], string> = {
 const labels: Record<IsolatedBackupStatus, string> = {
   scanning: 'Checking for cloud backups…',
   selecting: 'Checking the selected revision…',
+  sources: 'Choose a previous tablet backup.',
   observed: 'Choose a backup revision.',
   empty: 'No backup revisions were found in the verified Drive location.',
   selected: 'Backup revision selected. Download and restore are separate steps.',
   unqualified: 'Cloud backup browsing is unavailable with this tablet’s current Drive setup.',
   'authorization-required': 'Buddy needs valid Google Drive authorization. Check the tablet’s Google Drive connection.',
-  'mode-required': 'Cloud browsing checks an isolated backup set up on this tablet. A new tablet cannot browse a previous tablet’s backup yet.',
+  'mode-required': 'Cloud backups can be browsed in Isolated backup or Local-only mode, or with no saved mode.',
   'tablet-busy': 'Buddy storage is in use. Try again after tablet maintenance is available.',
   unavailable: 'Could not check cloud backups. Check your Drive connection and try again.',
   invalid: 'Manager could not verify the backup information.',
@@ -69,10 +70,11 @@ interface BackupView {
 }
 
 interface Pending {
-  request: Extract<IsolatedBackupRequest, {action: 'scan' | 'select' | 'download'}>;
+  request: Extract<IsolatedBackupRequest, {action: 'scan' | 'choose-source' | 'select' | 'download'}>;
   operation: string | null;
   deadline: number;
   startedAt: number;
+  source?: {backup: string; device: string};
   expected?: {backup: string; device: string; sha256: string};
 }
 
@@ -155,6 +157,12 @@ export class IsolatedBackupController {
     return this.start({version: 1, action: 'scan'});
   }
 
+  chooseSource(choice: string) {
+    if (this.disposed || this.state.busy || !this.inspection) return;
+    const source = this.state.backups.find(backup => backup.reference === choice);
+    if (source) return this.start({version: 1, action: 'choose-source', inspection: this.inspection, choice}, undefined, source);
+  }
+
   select(choice: string) {
     if (this.disposed || this.state.busy || !this.inspection) return;
     for (const backup of this.state.backups) {
@@ -226,12 +234,12 @@ export class IsolatedBackupController {
     }
   }
 
-  private async start(request: Pending['request'], expected?: Pending['expected']) {
+  private async start(request: Pending['request'], expected?: Pending['expected'], source?: Pending['source']) {
     ++this.viewGeneration;
     const startedAt = performance.now();
     const download = request.action === 'download';
     if (!download) clearTimeout(this.expiry);
-    const attempt: Pending = {request, expected, operation: download ? request.operation : null,
+    const attempt: Pending = {request, expected, source, operation: download ? request.operation : null,
       startedAt, deadline: download ? this.selectionDeadline : startedAt + maxWaitMs};
     this.waiting = attempt;
     this.watchdog = setTimeout(() => {
@@ -240,7 +248,7 @@ export class IsolatedBackupController {
     if (download) {
       this.publish({busy: true, downloading: true, downloadAttempted: true, message: downloadLabels.downloading});
     } else {
-      this.publish({busy: true, message: labels[request.action === 'scan' ? 'scanning' : 'selecting'],
+      this.publish({busy: true, message: labels[request.action === 'select' ? 'selecting' : 'scanning'],
         selected: null, selectedChoice: null, downloadAttempted: false, previewAvailable: false, inspection: null, cleanupPending: false});
     }
     try {
@@ -269,7 +277,8 @@ export class IsolatedBackupController {
 
   private accept(attempt: Pending, response: IsolatedBackupResult) {
     const {operation} = response;
-    const scan = attempt.request.action === 'scan';
+    const chooseSource = attempt.request.action === 'choose-source';
+    const scan = attempt.request.action === 'scan' || chooseSource;
     const download = attempt.request.action === 'download';
     if (performance.now() >= attempt.deadline) {
       this.clear(download ? downloadLabels.incomplete : labels.incomplete, download);
@@ -289,7 +298,9 @@ export class IsolatedBackupController {
       return;
     }
     const {status} = response;
-    if (scan ? ['selecting', 'selected'].includes(status) : ['scanning', 'observed', 'empty'].includes(status)) {
+    if ((scan ? ['selecting', 'selected'].includes(status) : ['scanning', 'sources', 'observed', 'empty'].includes(status)) ||
+        chooseSource && (status === 'sources' || status === 'observed' && (response.backups.length !== 1 ||
+          response.backups[0].backup !== attempt.source?.backup || response.backups[0].device !== attempt.source.device))) {
       this.clear(labels.invalid);
       return;
     }
@@ -310,7 +321,7 @@ export class IsolatedBackupController {
     clearTimeout(this.watchdog);
     if (operation) this.owner = operation;
 
-    if (status === 'observed' || status === 'empty') {
+    if (status === 'sources' || status === 'observed' || status === 'empty') {
       this.inspection = operation;
       this.publish({busy: false, message: labels[status], backups: response.backups});
     } else if (status === 'selected' && attempt.request.action === 'select') {
@@ -320,7 +331,7 @@ export class IsolatedBackupController {
       this.selectionDeadline = attempt.startedAt + selectionMs;
       this.expiry = setTimeout(() => this.clear('The backup selection expired. Run a new scan.', this.state.downloadAttempted),
         Math.max(0, this.selectionDeadline - performance.now()));
-    } else if (status === 'busy' && !scan) {
+    } else if (status === 'busy' && attempt.request.action !== 'scan') {
       this.publish({busy: false, message: labels.busy});
     } else {
       this.inspection = null;
