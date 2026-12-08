@@ -7,7 +7,9 @@ import {runInNewContext} from 'node:vm';
 import {startHelper} from '../host/browser-helper.mjs';
 import {isManagerMainFrame} from '../host/isolated-backup-preferences.mjs';
 import {parseTabletDriveSetupRequest, parseTabletDriveSetupResult} from '../host/tablet-drive-setup-protocol.mjs';
-import {fixture, identity, consentUrl} from './fixtures/tablet-drive-setup.mjs';
+import {setTimeout as delay} from 'node:timers/promises';
+import {fixture, identity} from './fixtures/tablet-drive-setup.mjs';
+import {connectedDriveFixture} from './fixtures/tablet-drive-connected.mjs';
 
 const route = '/manager-tablet-drive';
 const channel = 'manager:tabletDriveSetup';
@@ -25,7 +27,9 @@ function reduced(text) {
 
 async function open(t, f) {
   const helper = await startHelper({root: fileURLToPath(new URL('./fixtures/', import.meta.url)),
-    observer: f.observer, driveAuth: f.auth, downloads: {dispose() {}}});
+    observer: f.observer, backupComposition: {store: f.store, dispose() {}},
+    driveAuth: {beginTabletAuthorization() { assert.fail('Detached desktop grant path'); }},
+    downloads: {dispose() {}}});
   t.after(() => helper.close());
   const page = await fetch(helper.origin + '/preview/');
   const headers = {Origin: helper.origin, Cookie: page.headers.get('set-cookie').split(';')[0],
@@ -75,51 +79,39 @@ test('actual tablet Drive helper enforces origin, cookie, method, query, strict 
   assert.equal((await h.send(boundary)).status, 200);
   assert.equal((await h.send(boundary + ' ')).status, 413);
   assert.equal((await h.send('é'.repeat(257))).status, 413);
-  assert.equal(f.auth.generation, 0);
   assert.equal(f.calls.length, 0);
 });
 
-test('actual helper exposes reduced connect, confirmation and removal replies', async t => {
-  const f = fixture(), h = await open(t, f);
+test('actual helper connects through the tablet, then removes the same account without accepting host grant material', async t => {
+  const f = connectedDriveFixture(), h = await open(t, f);
   const authorizing = await h.call(begin('connect'));
   assert.equal(authorizing.state, 'authorizing');
-  assert.equal(authorizing.authorizationUrl, consentUrl);
-  f.setAuthReady();
-  const ready = await h.call(use('poll', authorizing.reference));
-  assert.equal(ready.state, 'ready');
-  assert.deepEqual(ready.account, {label: 'Synthetic account'});
-  assert.equal((await h.call(use('confirm', ready.reference))).installed, true);
-  await h.call(use('confirm', ready.reference));
-  assert.equal(f.applyCount, 1);
-  const generation = f.auth.generation;
+  assert.equal(new URL(authorizing.authorizationUrl).hostname, 'accounts.google.com');
+  assert.equal(await f.callback(), 200);
+
+  let connected;
+  for (let attempt = 0; attempt < 100; attempt++) {
+    connected = await h.call(use('poll', authorizing.reference));
+    if (connected.state !== 'authorizing') break;
+    await delay(10);
+  }
+  assert.equal(connected.state, 'status-verified');
+  assert.deepEqual(connected.account, {label: 'Synthetic tablet account'});
+  assert.equal(connected.mode, 'local-only');
+  assert.deepEqual(f.actions, ['begin-consent', 'finish-consent']);
+  assert.equal(f.applyCount, 0);
+
   const remove = await h.call(begin('remove'));
   assert.equal(remove.state, 'ready');
   const removed = await h.call(use('confirm', remove.reference));
   assert.equal(removed.state, 'verified');
   assert.equal(removed.installed, false);
-  assert.equal(f.auth.generation, generation);
-  assert.deepEqual(f.calls.filter(call => call.request?.action === 'apply').map(call => call.request.change.kind),
-    ['create', 'remove']);
+  assert.deepEqual(f.calls.filter(call => call.request?.action === 'apply').map(call => call.request.change.kind), ['remove']);
 });
 
-test('actual helper refuses to deliver a reduced reply above 8 KiB', async t => {
-  const f = fixture(), h = await open(t, f);
-  const start = f.auth.beginTabletAuthorization;
-  const large = consentUrl + '界'.repeat(3000);
-  assert.ok(large.length < 4096 && Buffer.byteLength(large) > 8192);
-  f.auth.beginTabletAuthorization = async () => ({...await start(), authorizationUrl: large});
-  f.auth.ownsAuthorizationUrl = url => url === large;
-  const reply = await h.send(begin('connect'));
-  assert.equal(reply.status, 409);
-  assert.equal(await reply.text(), '');
-  assert.equal(f.applyCount, 0);
-});
-
-test('actual helper recovers lost acknowledgement by readback after restart without retrying Apply', async t => {
-  const f = fixture({lostReply: true}), first = await open(t, f);
-  const authorizing = await first.call(begin('connect'));
-  f.setAuthReady();
-  const ready = await first.call(use('poll', authorizing.reference));
+test('actual helper recovers lost removal acknowledgement after restart without retrying Apply', async t => {
+  const f = fixture({present: true, lostReply: true}), first = await open(t, f);
+  const ready = await first.call(begin('remove'));
   const uncertain = await first.call(use('confirm', ready.reference));
   assert.equal(uncertain.state, 'unknown');
   assert.equal(f.applyCount, 1);
@@ -132,20 +124,14 @@ test('actual helper recovers lost acknowledgement by readback after restart with
   assert.equal(f.applyCount, 1);
   const checked = await next.call(use('check', ready.reference));
   assert.equal(checked.state, 'observed');
-  assert.equal(checked.installed, true);
+  assert.equal(checked.installed, false);
   assert.deepEqual(checked.retained, []);
-  const readback = f.calls.at(-1).request;
-  assert.equal(readback.action, 'readback');
-  assert.deepEqual(readback, originalReadback);
-  assert.equal(JSON.stringify(readback).includes('credential_b64'), false);
-  assert.equal(f.auth.takes, 1);
+  assert.deepEqual(f.calls.at(-1).request, originalReadback);
 });
 
-test('actual helper reload retires an unused ready reference', async t => {
-  const f = fixture(), h = await open(t, f);
-  const start = await h.call(begin('connect'));
-  f.setAuthReady();
-  const ready = await h.call(use('poll', start.reference));
+test('actual helper reload retires an unused ready removal reference', async t => {
+  const f = fixture({present: true}), h = await open(t, f);
+  const ready = await h.call(begin('remove'));
   assert.equal(ready.state, 'ready');
   const original = f.observer.cancels;
   await rawHttp(h.origin + '/preview/', {headers: {'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document'}});
@@ -208,11 +194,11 @@ test('actual Electron handler source and preload reject wrong arity, caller and 
 
 test('Electron handler calls the mocked external shell only for a host-owned Begin consent URL', async t => {
   for (const options of [{owned: true, testMode: false}, {owned: false, testMode: false}, {owned: true, testMode: true}]) {
-    const f = fixture(); t.after(() => f.host.dispose());
-    f.host.ownsAuthorizationUrl = url => options.owned && url === consentUrl;
+    const f = connectedDriveFixture(); t.after(() => f.host.dispose());
+    if (!options.owned) f.host.ownsAuthorizationUrl = () => false;
     const bridge = await electronBridge(f, options);
     const authorizing = await bridge.preload.tabletDriveSetup(begin('connect'));
-    const expected = options.owned && !options.testMode ? [consentUrl] : [];
+    const expected = options.owned && !options.testMode ? [authorizing.tablet_drive.authorizationUrl] : [];
     assert.equal(authorizing.tablet_drive.state, 'authorizing');
     assert.deepEqual(bridge.opens, expected);
     await bridge.preload.tabletDriveSetup(use('poll', authorizing.tablet_drive.reference));
@@ -229,8 +215,7 @@ function deferred() {
 
 test('Electron handler rechecks the caller after the host reply and after opening the owned URL', {timeout: 5000}, async t => {
   for (const phase of ['host', 'shell']) {
-    const f = fixture(); t.after(() => f.host.dispose());
-    f.host.ownsAuthorizationUrl = url => url === consentUrl;
+    const f = connectedDriveFixture(); t.after(() => f.host.dispose());
     const entered = deferred(), release = deferred();
     const hold = async () => { entered.resolve(); await release.promise; };
     if (phase === 'host') {
@@ -246,8 +231,8 @@ test('Electron handler rechecks the caller after the host reply and after openin
       release.resolve();
     }
     await assert.rejects(pending, /Tablet Drive caller changed/);
-    assert.deepEqual(bridge.opens, phase === 'shell' ? [consentUrl] : []);
-    assert.equal(f.auth.cancels, 1);
+    assert.equal(bridge.opens.length, phase === 'shell' ? 1 : 0);
+    assert.equal(f.host.ownsAuthorizationUrl(bridge.opens[0]), false);
     assert.equal(f.applyCount, 0);
   }
 });

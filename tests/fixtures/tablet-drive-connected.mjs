@@ -93,7 +93,6 @@ export function connectedDriveFixture({loseFinish = false, isolated = false,
     assert.equal(f.original.slot.binding_sha256, installedSlot.binding_sha256);
     assert.notEqual(f.original.slot.sha256, installedSlot.sha256);
     assert.deepEqual(f.store.value, originalStore);
-    assert.equal(f.auth.takes, 0);
   }, async callback(wrongState = false) {
     assert.ok(callback, 'Tablet did not receive a loopback port');
     const url = new URL(callback);

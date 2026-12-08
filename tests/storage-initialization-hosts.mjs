@@ -90,7 +90,7 @@ async function firstConfigurationUI(page, first) {
 
 const f=initializationFixture(), first=firstConfigurationFixture(f.observer);
 if (packaged) delete f.observer.firstConfigurationAdmission;
-const helper=await startHelper({root:path.resolve(packaged?'dist/manager/browser':'test-results/development/browser'),observer:f.observer,driveAuth:{dispose(){},status:async()=>({contract_version:1,status:'unconfigured',account:null,checkedAt:null,error:null,authorizationId:null,backupReady:false})},downloads:{dispose(){}}}),browser=await chromium.launch();
+const helper=await startHelper({root:path.resolve(packaged?'dist/manager/browser':'test-results/development/browser'),observer:f.observer,downloads:{dispose(){}}}),browser=await chromium.launch();
 try{
  const context=await browser.newContext();await isolate(context,helper.origin);const page=await context.newPage();if(!packaged)await page.clock.install();await page.goto(helper.origin+'/preview/');
  const request=async(name,q)=>{const r=await context.request.post(helper.origin+'/manager-'+routes[name],{headers:{Origin:helper.origin,'Content-Type':'application/json'},data:q});assert.equal(r.status(),200,name);return r.json();};

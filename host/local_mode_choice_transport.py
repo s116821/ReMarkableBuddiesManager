@@ -1,6 +1,5 @@
 """Bounded saved-mode controls using existing identity-verified wired callbacks."""
 import base64
-import hashlib
 import json
 import os
 import re
@@ -14,7 +13,6 @@ from personalization_transport import COMMAND_PREFIX, confirm_executable, select
 MAX_REQUEST = 24576
 MAX_RESPONSE = 16384
 MAX_DRIVE_INPUT = 68 * 1024
-MAX_DRIVE_CREDENTIAL = 48 * 1024
 MAX_DRIVE_REQUEST = ((MAX_DRIVE_INPUT + 2) // 3) * 4 + 512
 PROVISION = 'provision-isolated-backup'
 DRIVE = 'drive-credential'
@@ -154,28 +152,6 @@ def drive_matches(slot, desired):
     return all(slot.get(key) == value for key, value in desired.items())
 
 
-def drive_credential_digest(change):
-    raw = decode_base64(change['credential_b64'], MAX_DRIVE_CREDENTIAL)
-    value = parse(raw, MAX_DRIVE_CREDENTIAL)
-    fields = 'credential_version client_id access_token refresh_token expires_at scopes account_permission_id collection'
-    exact(value, fields + (' client_secret' if isinstance(value, dict) and 'client_secret' in value else ''))
-    expires_at = value['expires_at']
-    now = int(time.time())
-    drive_check(type(value['credential_version']) is int and value['credential_version'] == 1
-                and type(expires_at) is int and now < expires_at <= now + 86400
-                and value['scopes'] == [DRIVE_SCOPE] and value['collection'] == change['collection'])
-    for key, limit in (('client_id', 256), ('account_permission_id', 200), ('access_token', 16384),
-                       ('refresh_token', 16384), ('client_secret', 1024)):
-        text = value.get(key)
-        if key == 'client_secret' and text is None:
-            continue
-        drive_check(isinstance(text, str) and 0 < len(text) <= limit and re.fullmatch(r'[\x21-\x7e]+', text))
-    binding = json.dumps([value['client_id'], value['account_permission_id'], value['collection']],
-                         separators=(',', ':')).encode('ascii')
-    drive_check(hashlib.sha256(binding).hexdigest() == change['binding_sha256'])
-    return hashlib.sha256(raw).hexdigest()
-
-
 def drive_request(body):
     value = parse(body, MAX_DRIVE_INPUT)
     action = value.get('action') if isinstance(value, dict) else None
@@ -210,13 +186,10 @@ def drive_request(body):
         slot = original_value['slot']
         if action == 'apply':
             change = value['change']
-            kind = change.get('kind') if isinstance(change, dict) else None
-            drive_check(kind in ('create', 'replace', 'remove') and (kind == 'create') == (slot['kind'] == 'absent'))
-            exact(change, 'kind collection binding_sha256' + ('' if kind == 'remove' else ' credential_b64'))
+            exact(change, 'kind collection binding_sha256')
+            drive_check(change['kind'] == 'remove' and slot['kind'] == 'present')
             drive_same_binding(original_value, change)
-            desired = {'kind': 'absent'} if kind == 'remove' else {
-                'kind': 'present', 'collection': change['collection'], 'binding_sha256': change['binding_sha256'],
-                'sha256': drive_credential_digest(change)}
+            desired = {'kind': 'absent'}
         else:
             desired = value['desired']
             drive_slot(desired)

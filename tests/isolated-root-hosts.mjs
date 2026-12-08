@@ -8,8 +8,6 @@ import {startHelper} from '../host/browser-helper.mjs';
 import {historical, original, setup} from './fixtures/isolated-root.mjs';
 
 const packaged = process.argv.includes('--packaged');
-const driveStatus = {contract_version: 1, status: 'unconfigured', account: null, checkedAt: null,
-  error: null, authorizationId: null, backupReady: false};
 
 async function isolate(context, origin) {
   await context.route('**/*', route => {
@@ -117,7 +115,6 @@ fixture.observer.observe = async function () {
 const helper = await startHelper({
   root: path.resolve(packaged ? 'dist/manager/browser' : 'test-results/development/browser'),
   observer: fixture.observer, isolatedRootStore: fixture.store,
-  driveAuth: {status: async () => driveStatus, dispose() {}},
   downloads: {async request() { throw Error('Synthetic download unavailable'); }, dispose() {}},
 });
 try {
@@ -205,7 +202,7 @@ try {
         return {contract_version: 1, status: 'observed', observation: structuredClone(this.lastObservation),
           local_mode_raw: {status: 'reported', stdout_base64: Buffer.from(raw).toString('base64')}};
       };
-    }, {original, historical, tablet: fixture.observer.lastObservation, driveStatus});
+    }, {original, historical, tablet: fixture.observer.lastObservation});
     await desktop.evaluate(async ({app, BrowserWindow}) => {
       const window = BrowserWindow.getAllWindows()[0];
       await window.loadFile(`${app.getAppPath()}/dist/manager/browser/index.html`);

@@ -1,15 +1,13 @@
-import {createHash, randomBytes, randomUUID} from 'node:crypto';
+import {randomBytes, randomUUID} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {MaintenanceIO} from './maintenance-io.mjs';
 import {strictJson} from './strict-json.mjs';
 import {validateResult} from './observation-protocol.mjs';
 import {parseLocalModeReport, localModeDigest, localModeUuid} from './local-mode-choice-protocol.mjs';
 import {tabletDriveCallback} from './tablet-drive-callback.mjs';
-import {parseDriveBegin} from './drive-protocol.mjs';
 import {parseTabletDriveRequest, parseTabletDriveReport} from './tablet-drive-credential-protocol.mjs';
 import {parseTabletDriveSetupRequest, parseTabletDriveSetupResult} from './tablet-drive-setup-protocol.mjs';
 
-const hash = value => createHash('sha256').update(value).digest('hex');
 const same = (a, b) => a && b && a.connection_id === b.connection_id && a.boot_id === b.boot_id;
 const keys = value => value && typeof value === 'object' && !Array.isArray(value) ? Object.keys(value).sort().join() : '';
 const refuse = () => { throw Error('Tablet Drive operation unavailable'); };
@@ -24,10 +22,10 @@ export class TabletDriveSetupHost {
   #recordDigest = null;
   #disposed = false;
 
-  constructor({observer, driveAuth, io = new MaintenanceIO(), beforeIO = () => {}, now = () => performance.now(),
-    store = driveAuth?.store, connectedConsent = false, wallNow = Date.now, uuid = randomUUID, reference = () => randomBytes(32).toString('hex'), budgetMs = 13000} = {}) {
+  constructor({observer, store, io = new MaintenanceIO(), beforeIO = () => {}, now = () => performance.now(),
+    wallNow = Date.now, uuid = randomUUID, reference = () => randomBytes(32).toString('hex'), budgetMs = 13000} = {}) {
     if (!Number.isSafeInteger(budgetMs) || budgetMs < 1 || budgetMs > 13000) refuse();
-    Object.assign(this, {observer, driveAuth, store, connectedConsent, io, beforeIO, now, wallNow, uuid, reference, budgetMs});
+    Object.assign(this, {observer, store, io, beforeIO, now, wallNow, uuid, reference, budgetMs});
   }
 
   #erase(setup) {
@@ -38,7 +36,6 @@ export class TabletDriveSetupHost {
     setup.timer = null;
     setup.input?.fill(0);
     setup.input = null;
-    if (setup.authGeneration !== undefined && setup.authGeneration === this.driveAuth?.generation && !setup.authorizationTaken) this.driveAuth.cancel();
     setup.authorizationUrl = null;
   }
 
@@ -96,7 +93,7 @@ export class TabletDriveSetupHost {
       const prior = this.#records.get(record.reference);
       const setup = prior && isDeepStrictEqual(this.#record(prior), record) ? prior : {
         reference: record.reference, intent: record.intent, sample: {connection_id: record.connection_id, boot_id: record.boot_id},
-        readback, authorizationTaken: true};
+        readback};
       next.set(record.reference, setup); targets.add(record.connection_id);
       identities.add(`${record.connection_id}/${readback.original.device}`);
     }
@@ -173,16 +170,6 @@ export class TabletDriveSetupHost {
     return setup && same(setup.sample, request) && same(setup.sample, this.observer.lastObservation);
   }
 
-  #authFingerprint() {
-    const snapshot = this.driveAuth.snapshot();
-    if (!snapshot.config || !snapshot.saved) refuse();
-    return {generation: this.driveAuth.generation, client: snapshot.clientRecord.digest, grant: snapshot.grantRecord.digest};
-  }
-
-  #authorized(setup) {
-    return setup.intent === 'remove' || isDeepStrictEqual(setup.authorization, this.#authFingerprint());
-  }
-
   #stale(token, epoch) { return epoch !== this.#epoch || !this.io.owns(token); }
 
   async #owned(setup, operation, handler, overallDeadline = Infinity) {
@@ -244,12 +231,15 @@ export class TabletDriveSetupHost {
     finally { input.fill(0); }
   }
 
-  #prepare(setup, change, desired) {
+  #prepareRemoval(setup) {
     const operation = this.uuid();
+    const slot = setup.original.slot;
+    if (slot.kind !== 'present') refuse();
+    const change = {kind: 'remove', collection: slot.collection, binding_sha256: slot.binding_sha256};
     const request = {control_version: 1, action: 'apply', operation, original: setup.original, change};
     parseTabletDriveRequest(request);
     setup.input = Buffer.from(JSON.stringify(request));
-    setup.readback = {control_version: 1, action: 'readback', operation, original: structuredClone(setup.original), desired};
+    setup.readback = {control_version: 1, action: 'readback', operation, original: structuredClone(setup.original), desired: {kind: 'absent'}};
     setup.state = 'ready';
     setup.deadline = Math.min(setup.deadline, this.now() + 120000);
     clearTimeout(setup.timer);
@@ -278,18 +268,18 @@ export class TabletDriveSetupHost {
 
   async #begin(request) {
     if (!same(request, this.observer.lastObservation)) return this.#value('unavailable');
-    const connected = request.intent === 'connect' && this.connectedConsent;
+    const connect = request.intent === 'connect';
     if (this.#setup?.state === 'finish-unconfirmed' && same(this.#setup.sample, request)) {
       return this.#value('finish-unconfirmed', this.#setup);
     }
     const unresolved = [...this.#records.values()].find(record => record.sample.connection_id === request.connection_id);
     if (unresolved) return this.#value('unknown', unresolved);
-    if (!connected && this.#records.size >= 8) return this.#value('capacity');
+    if (!connect && this.#records.size >= 8) return this.#value('capacity');
     if (this.#active) return this.#value('busy');
     this.invalidate();
     const overallDeadline = this.now() + this.budgetMs;
     const setup = {reference: this.reference(), intent: request.intent, sample: structuredClone(this.observer.lastObservation),
-      deadline: this.now() + 300000, state: 'inspecting', authorizationTaken: false};
+      deadline: this.now() + 300000, state: 'inspecting'};
     if (this.#records.has(setup.reference)) return this.#value('unavailable');
     this.#setup = setup;
     const inspected = await this.#owned(setup, 'begin', async (token, epoch, deadline) => {
@@ -298,7 +288,7 @@ export class TabletDriveSetupHost {
         if (this.#stale(token, epoch)) return this.#value('invalidated');
         if (mode.status === 'busy' || mode.status === 'unsupported') return this.#value(mode.status);
         if (mode.status !== 'ok' || mode.incomplete || !['local-only', 'isolated-backup'].includes(mode.current.kind)) refuse();
-        if (connected) {
+        if (connect) {
           setup.expectedMode = mode.token;
           return null;
         }
@@ -308,41 +298,13 @@ export class TabletDriveSetupHost {
         setup.original = structuredClone(report.current);
         setup.current = structuredClone(report.current);
         if (!this.#hasBindingCapacity(setup)) return this.#value('capacity');
-        if (request.intent === 'connect') {
-          const original = setup.original;
-          if (original.slot.kind === 'present') setup.collection = original.slot.collection;
-          else if (original.mode.kind === 'isolated-backup') {
-            const binding = this.#bindings.find(value => value.connection_id === setup.sample.connection_id &&
-              value.device === original.device && value.binding_sha256 === original.mode.binding_sha256);
-            if (!binding) return this.#value('recovery-required');
-            setup.collection = binding.collection;
-          } else setup.collection = this.uuid();
-        }
-        if (request.intent === 'remove') {
-          const slot = setup.original.slot;
-          if (slot.kind !== 'present') refuse();
-          this.#prepare(setup, {kind: 'remove', collection: slot.collection, binding_sha256: slot.binding_sha256}, {kind: 'absent'});
-        }
+        this.#prepareRemoval(setup);
         return null;
       } catch (error) { return this.#value(error.unsupported ? 'unsupported' : 'unavailable'); }
     });
     if (inspected) { if (this.#setup === setup) this.invalidate(); return inspected; }
     if (this.#setup !== setup) return this.#value('invalidated');
-    if (request.intent === 'remove') return this.#value('ready', setup, true);
-    if (connected) return this.#beginConsent(setup, overallDeadline);
-    const epoch = this.#epoch;
-    try {
-      const pending = this.driveAuth.beginTabletAuthorization();
-      setup.authGeneration = this.driveAuth.generation;
-      const authorization = parseDriveBegin(await pending);
-      if (this.#epoch !== epoch || this.#setup !== setup) { this.#erase(setup); return this.#value('invalidated'); }
-      if (!authorization.authorizationUrl) refuse();
-      setup.authorizationUrl = authorization.authorizationUrl;
-      setup.state = 'authorizing';
-      setup.timer = setTimeout(() => this.#expire(), Math.max(1, setup.deadline - this.now()));
-      setup.timer.unref?.();
-      return this.#value('authorizing', setup, true);
-    } catch { if (this.#setup === setup) this.invalidate(); return this.#value('unavailable'); }
+    return connect ? this.#beginConsent(setup, overallDeadline) : this.#value('ready', setup, true);
   }
 
   #fromConsentOutcome(report) {
@@ -438,7 +400,6 @@ export class TabletDriveSetupHost {
   }
 
   async #checkConnection(request) {
-    if (!this.connectedConsent) return this.#value('unsupported');
     const sample = this.observer.lastObservation;
     if (!same(request, sample)) return this.#value('unavailable');
     const verify = request.action === 'verify-connection';
@@ -481,54 +442,27 @@ export class TabletDriveSetupHost {
     if (!setup || setup.reference !== request.reference) return this.#value('unavailable');
     if (!this.#current(setup, request)) { this.invalidate(); return this.#value('invalidated'); }
     if (setup.operation) return this.#value(setup.state, setup, ['authorizing', 'status-verified'].includes(setup.state));
-    if (setup.state === 'ready') {
-      try { if (!this.#authorized(setup)) refuse(); }
-      catch { this.invalidate(); return this.#value('invalidated'); }
-      return this.#value('ready', setup, true);
-    }
-    if (setup.state !== 'authorizing' || setup.authGeneration !== this.driveAuth.generation) { this.invalidate(); return this.#value('invalidated'); }
-    const status = this.driveAuth.tabletAuthorizationStatus();
-    if (status.status === 'connecting') return this.#value('authorizing', setup, true);
-    if (status.status !== 'ready') { this.invalidate(); return this.#value(status.status === 'expired' ? 'expired' : 'unavailable'); }
-    let credentialBytes;
-    try {
-      setup.authorization = this.#authFingerprint();
-      const collection = setup.collection;
-      const credential = this.driveAuth.takeTabletAuthorization(status.reference, collection);
-      setup.authorizationTaken = true;
-      if (!credential || !this.#authorized(setup)) refuse();
-      const binding_sha256 = hash(JSON.stringify([credential.client_id, credential.account_permission_id, collection]));
-      if (setup.original.slot.kind === 'present' && setup.original.slot.binding_sha256 !== binding_sha256 ||
-          setup.original.mode.kind === 'isolated-backup' && setup.original.mode.binding_sha256 !== binding_sha256) refuse();
-      credentialBytes = Buffer.from(JSON.stringify(credential));
-      if (credentialBytes.length > 48 * 1024 || !Number.isSafeInteger(credential.expires_at) || credential.expires_at * 1000 <= this.wallNow()) refuse();
-      setup.deadline = Math.min(setup.deadline, this.now() + credential.expires_at * 1000 - this.wallNow());
-      setup.account = status.account;
-      this.#prepare(setup, {kind: setup.original.slot.kind === 'absent' ? 'create' : 'replace', collection,
-        binding_sha256, credential_b64: credentialBytes.toString('base64')},
-      {kind: 'present', sha256: hash(credentialBytes), collection, binding_sha256});
-      return this.#value('ready', setup, true);
-    } catch { this.invalidate(); return this.#value('unavailable'); }
-    finally { credentialBytes?.fill(0); }
+    if (setup.state === 'ready') return this.#value('ready', setup, true);
+    this.invalidate();
+    return this.#value('invalidated');
   }
 
   async #confirm(request) {
     const setup = this.#setup, retained = this.#records.get(request.reference);
     if (retained) return this.#value('unknown', retained);
-    if (!setup || setup.reference !== request.reference || setup.state !== 'ready') return this.#value('unavailable');
+    if (!setup || setup.reference !== request.reference || setup.intent !== 'remove' || setup.state !== 'ready') return this.#value('unavailable');
     if (!this.#current(setup, request)) { this.invalidate(); return this.#value('invalidated'); }
     return this.#owned(setup, 'confirm', async (token, epoch, deadline) => {
       let possible = false;
       try {
-        if (!this.#authorized(setup)) refuse();
         const inspected = await this.#credential({control_version: 1, action: 'inspect', expected_mode: setup.original.mode_token}, setup, deadline);
-        if (this.#stale(token, epoch) || this.now() >= setup.deadline || !this.#authorized(setup) || inspected.outcome !== 'observed' ||
+        if (this.#stale(token, epoch) || this.now() >= setup.deadline || inspected.outcome !== 'observed' ||
             !isDeepStrictEqual(inspected.current, setup.original)) refuse();
         const input = setup.input;
         if (!input) refuse();
         const original = parseTabletDriveRequest(strictJson(input));
         this.#retain(setup);
-        if (this.#stale(token, epoch) || this.now() >= deadline || this.now() >= setup.deadline || !this.#authorized(setup)) refuse();
+        if (this.#stale(token, epoch) || this.now() >= deadline || this.now() >= setup.deadline) refuse();
         possible = true;
         setup.state = 'unknown';
         const report = parseTabletDriveReport(await this.#raw('drive-credential', input, setup.sample, Math.min(deadline, setup.deadline)), original);

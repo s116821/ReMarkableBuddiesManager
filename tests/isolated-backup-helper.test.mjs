@@ -179,17 +179,14 @@ async function open(t, {qualified = false, delayed = false, downloads, backupDra
     dispose() { driveDisposals++; authority.abort(); },
   };
   const observer = {generation: 0, cancel() {}, observe() { tabletCalls++; throw Error('Unexpected tablet access'); }};
-  const options = {root: directory, observer, downloads};
-  if (backupDrain || backupOperations) {
-    const isolatedBackup = new IsolatedBackupHost({driveAuth, ...backupOperations});
-    options.backupComposition = {driveAuth, isolatedBackup, async dispose() {
-      const joined = isolatedBackup.dispose();
-      driveAuth.dispose();
-      const [, result] = await Promise.all([joined, backupDrain]);
-      return result;
-    }};
-  } else options.driveAuth = driveAuth;
-  const helper = await startHelper(options);
+  const isolatedBackup = new IsolatedBackupHost({driveAuth, ...backupOperations});
+  const backupComposition = {isolatedBackup, async dispose() {
+    const joined = isolatedBackup.dispose();
+    driveAuth.dispose();
+    const [, result] = await Promise.all([joined, backupDrain]);
+    return result;
+  }};
+  const helper = await startHelper({root: directory, observer, downloads, backupComposition});
   const {close} = helper;
   t.after(async () => {
     if (shutdownFails) await assert.rejects(close(), /shutdown failed/);
