@@ -10,6 +10,7 @@ import wired_observer as shared
 
 MAX_REQUEST = 256
 MAX_RESPONSE = 8192
+MAX_TRANSPORT_RESPONSE = 16384
 COMMAND = '/usr/bin/env -i HOME=/home/root PATH=/opt/bin:/usr/bin:/bin REMARKABLE_BUDDIES_CONFIG=/home/root/.config/remarkable-buddies/config.json /opt/bin/reader-buddy --inspect-conversations'
 
 DELETED_COMMAND = COMMAND + ' --deleted-pages'
@@ -141,9 +142,8 @@ def inspect_deleted_pages(transport, deadline):
     from paramiko import SSHException
 
     # Leave time for the final identity observation and the ordinary inventory reply.
-    optional_deadline = min(deadline - 2, time.monotonic() + 4)
     try:
-        status, report, _ = read_report(transport, DELETED_COMMAND, optional_deadline)
+        status, report, _ = read_report(transport, DELETED_COMMAND, deadline - 2)
         if report is None:
             return {'status': status, 'candidates': None}
         if isinstance(report, dict) and (
@@ -171,16 +171,22 @@ def execute(transport, v, deadline=None):
         report_shape(report)
     raw = {'status': status, 'stdout_base64': encoded}
     if report is not None and report['report_version'] == 1 and report['status'] == 'complete' and report['candidates']:
-        deleted = inspect_deleted_pages(transport, deadline)
-        if len(json.dumps(deleted, ensure_ascii=False).encode('utf-8')) > 4096:
-            deleted = {'status': 'too-large', 'candidates': None}
-        raw['deleted_pages'] = deleted
+        raw['deleted_pages'] = inspect_deleted_pages(transport, deadline)
+        envelope = {'contract_version': 1, 'status': 'observed',
+                    'observation': {**before, 'connection_id': v['connection_id']},
+                    'conversation_inventory_raw': raw}
+        if len(encode_envelope(envelope).encode('utf-8')) + 1 > MAX_TRANSPORT_RESPONSE:
+            raw['deleted_pages'] = {'status': 'too-large', 'candidates': None}
     remaining(deadline)
     if shared.inspect(transport) != before:
         raise shared.Refusal('cable-lost')
     remaining(deadline)
     before['_conversation_inventory_raw'] = raw
     return before
+
+
+def encode_envelope(value):
+    return json.dumps(value, ensure_ascii=False, separators=(',', ':'))
 
 
 def main():
@@ -194,7 +200,7 @@ def main():
         with lock:
             if not responded:
                 responded = True
-                print(json.dumps(value, ensure_ascii=False), flush=True)
+                print(encode_envelope(value), flush=True)
     try:
         v = request(sys.stdin.buffer.read(MAX_REQUEST + 1))
         deadline = time.monotonic() + v['budget_ms'] / 1000

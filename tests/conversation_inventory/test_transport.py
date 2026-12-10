@@ -176,6 +176,28 @@ class Transport(unittest.TestCase):
                 second.sendall.assert_not_called()
                 second.close.assert_called_once()
 
+    def test_full_width_deleted_inventory_fits_existing_transport_and_deadline(self):
+        ids = [f'00000000-0000-4000-8000-{i:012x}' for i in range(1, 17)]
+        title = '"' * 158 + 'é'
+        candidates = [{'conversation': id_, 'title': title} for id_ in ids]
+        ordinary = dict(VALUE, candidates=ids, candidate_count=len(ids))
+        deleted = dict(ordinary, scope=q.DELETED_SCOPE, candidates=candidates)
+        transport, first = self.channel(q.encode_envelope(ordinary).encode() + b'\n')
+        _, second = self.channel(q.encode_envelope(deleted).encode() + b'\n')
+        transport.open_session.side_effect = [first, second]
+        clock = [0.]
+
+        def delayed_title_report(_):
+            clock[0] = 5.
+            return q.encode_envelope(deleted).encode() + b'\n'
+
+        second.recv.side_effect = delayed_title_report
+        with patch.object(q.shared, 'inspect', return_value={'boot_id': BOOT}), \
+                patch.object(q.time, 'monotonic', side_effect=lambda: clock[0]):
+            observation = q.execute(transport, REQUEST, deadline=12.)
+        self.assertEqual(observation['_conversation_inventory_raw']['deleted_pages'],
+                         {'status': 'complete', 'candidates': candidates})
+
     def test_timeout_stderr_bound_and_post_identity_change_close_channel(self):
         transport, channel = self.channel(REPORT)
         channel.recv_ready.return_value = False

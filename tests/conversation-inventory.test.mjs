@@ -33,6 +33,17 @@ test('deleted-page labels attach only to current candidates and cannot grant rem
  }
  cleanup(f);
 });
+test('sixteen maximum-width confirmed titles fit the existing renderer envelope',async()=>{
+ const f=conversationFixture();
+ const ids=Array.from({length:16},(_,n)=>`00000000-0000-4000-8000-${(n+1).toString(16).padStart(12,'0')}`);
+ const candidates=ids.map(conversation=>({conversation,title:'"'.repeat(158)+'é'}));
+ f.conversationState.report=inventoryReport(ids);
+ f.conversationState.deletedPages={status:'complete',candidates};
+ const result=await f.conversations.request(identity);
+ assert.deepEqual(result.conversation_inventory.view.deleted_pages,{status:'complete',candidates});
+ assert.ok(Buffer.byteLength(JSON.stringify(result))<8192);
+ cleanup(f);
+});
 test('raw observer admits real read token; Busy has no hook/cancel/I/O and late output cannot cross epoch',async()=>{
  const ref="9".repeat(64),f=conversationFixture({reference:()=>ref}),entered=defer(),gate=defer();f.conversationState.onInspect=async r=>{const owner=f.io.ownerFor('conversation-inventory',ref);assert.ok(owner);assert.equal(f.io.owns(owner),true);entered.resolve();await gate.promise;return r;};const pending=f.conversations.request(identity);await entered.promise;const before=[f.conversationState.hooks,f.observer.cancels,f.calls.length];assert.equal((await f.conversations.request(identity)).conversation_inventory.status,'busy');assert.deepEqual([f.conversationState.hooks,f.observer.cancels,f.calls.length],before);f.conversations.invalidate();gate.resolve();assert.equal((await pending).conversation_inventory.status,'unavailable');cleanup(f);
 });

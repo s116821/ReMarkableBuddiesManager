@@ -1,4 +1,4 @@
-import {showPanel,readTabletFor} from './fixtures/navigation.mjs';
+import {showPanel,readTabletFor,disconnectFor} from './fixtures/navigation.mjs';
 import {stageDevelopmentBrowserAssets} from './fixtures/development-browser-assets.mjs';
 import {chromium,_electron as electron,expect} from '@playwright/test';
 import {mkdtemp,mkdir,rm,readFile,writeFile} from 'node:fs/promises';import path from 'node:path';import os from 'node:os';import assert from 'node:assert/strict';
@@ -56,7 +56,7 @@ async function verify(page,control,capture){
  await expect(ids).toHaveCount(2);
  await expect(deletedLabel).toHaveCount(0);
  await control.mode('deleted');await inspect.click();await expect(deletedLabel).toBeVisible();
- await page.getByRole('button',{name:'Disconnect',exact:true}).click();
+ await disconnectFor(page,'conversations');
  await expect(deletedLabel).toHaveCount(0);
  await expect(ids).toHaveCount(0);
  const beforeReload=(await control.snapshot()).reads;await page.reload();await expect(page.getByTestId('conversation-inventory-id')).toHaveCount(0);assert.equal((await control.snapshot()).reads,beforeReload,'reload never inspects');

@@ -34,8 +34,9 @@ export function parseConversationView(v){
  if(deleted&&(v.status!=='complete'||deleted.candidates?.some(row=>!v.candidates.includes(row.conversation))))refuse();
  return {...(deleted?{deleted_pages:deleted}:{}),status:v.status,complete:v.complete,candidates:v.candidates===null?null:[...v.candidates],candidate_count:v.candidate_count,eligibility_evaluated:false,mutation_authority:false,native_authority:false,runtime_unverified:true,physical_reclamation:false,local_only:true,service_observation:v.service_observation};
 }
+export const conversationResultFits=v=>bytes(v)<=8192;
 export function parseConversationResult(v,request,validate){
- const q=parseConversationRequest(request);if(keys(v)!=='contract_version,conversation_inventory,observation,status'||bytes(v)>8192)refuse();validate({contract_version:v.contract_version,status:v.status,observation:v.observation});const c=v.conversation_inventory;
+ const q=parseConversationRequest(request);if(keys(v)!=='contract_version,conversation_inventory,observation,status'||!conversationResultFits(v))refuse();validate({contract_version:v.contract_version,status:v.status,observation:v.observation});const c=v.conversation_inventory;
  if(keys(c)!=='status,view'||!['reported','unsupported','unavailable','busy'].includes(c.status))refuse();
  if(c.status==='reported'){if(v.status!=='observed'||v.observation.connection_id!==q.connection_id||v.observation.boot_id!==q.boot_id)refuse();parseConversationView(c.view);}
  else if(c.view!==null||v.status!=='unconfigured'||v.observation!==null)refuse();return v;

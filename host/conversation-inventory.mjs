@@ -1,7 +1,7 @@
 import {randomBytes} from 'node:crypto';
 import {MaintenanceIO} from './maintenance-io.mjs';
 import {validateResult} from './observation-protocol.mjs';
-import {parseConversationRequest,parseConversationResult,parseDeletedPages} from './conversation-inventory-protocol.mjs';
+import {parseConversationRequest,parseConversationResult,parseDeletedPages,conversationResultFits} from './conversation-inventory-protocol.mjs';
 import {parseConversationRaw,ConversationUnsupported} from './conversation-inventory-private.mjs';
 const same=(a,b)=>a&&b&&a.connection_id===b.connection_id&&a.boot_id===b.boot_id;
 export class ConversationInventoryHost {
@@ -33,7 +33,12 @@ export class ConversationInventoryHost {
     }catch{view.deleted_pages={status:'unavailable',candidates:null};}
    }
    if(!current())return this.#value();
-   const result=this.#value('reported',view,raw.observation);parseConversationResult(result,q,validateResult);return this.assertCurrent(result);
+   let result=this.#value('reported',view,raw.observation);
+   if(view.deleted_pages&&!conversationResultFits(result)){
+    view.deleted_pages={status:'too-large',candidates:null};
+    result=this.#value('reported',view,raw.observation);
+   }
+   parseConversationResult(result,q,validateResult);return this.assertCurrent(result);
   }catch(error){return this.#value(error instanceof ConversationUnsupported?'unsupported':'unavailable');}
   finally{clearTimeout(timer);if(active){for(const b of active.buffers)b.fill(0);active.buffers.length=0;}this.io.release(token);if(this.#active===active)this.#active=null;}
  }
