@@ -1,7 +1,7 @@
 import {randomBytes} from 'node:crypto';
 import {MaintenanceIO} from './maintenance-io.mjs';
 import {validateResult} from './observation-protocol.mjs';
-import {parseConversationRequest,parseConversationResult} from './conversation-inventory-protocol.mjs';
+import {parseConversationRequest,parseConversationResult,parseDeletedPages,conversationResultFits} from './conversation-inventory-protocol.mjs';
 import {parseConversationRaw,ConversationUnsupported} from './conversation-inventory-private.mjs';
 const same=(a,b)=>a&&b&&a.connection_id===b.connection_id&&a.boot_id===b.boot_id;
 export class ConversationInventoryHost {
@@ -21,12 +21,24 @@ export class ConversationInventoryHost {
    const current=()=>this.#epoch===epoch&&this.io.owns(token)&&this.now()<deadline&&same(q,this.observer.lastObservation);
    if(!current())return this.#value();
    if(!raw||Object.keys(raw).sort().join()!=='contract_version,conversation_inventory_raw,observation,status'||Buffer.byteLength(JSON.stringify(raw))>16384)throw Error('Inventory transport refused');validateResult({contract_version:raw.contract_version,status:raw.status,observation:raw.observation});const r=raw.conversation_inventory_raw;
-   if(!r||Object.keys(r).sort().join()!=='status,stdout_base64'||!['reported','unsupported','unavailable'].includes(r.status)||(r.status==='reported'?typeof r.stdout_base64!=='string':r.stdout_base64!==null))throw Error('Inventory transport refused');
+   if(!r||!['status,stdout_base64','deleted_pages,status,stdout_base64'].includes(Object.keys(r).sort().join())||!['reported','unsupported','unavailable'].includes(r.status)||(r.status==='reported'?typeof r.stdout_base64!=='string':r.stdout_base64!==null))throw Error('Inventory transport refused');
    if(raw.status!=='observed'||!same(raw.observation,q))return this.#value();if(r.status!=='reported')return this.#value(r.status);
    const buffer=Buffer.from(r.stdout_base64,'base64');active.buffers.push(buffer);if(buffer.length>8192||buffer.toString('base64')!==r.stdout_base64)throw Error('Inventory report refused');
    // Raw envelope is decoded only inside the host; no owner/generation leaves it.
-   const view=parseConversationRaw(buffer);if(!current())return this.#value();
-   const result=this.#value('reported',view,raw.observation);parseConversationResult(result,q,validateResult);return this.assertCurrent(result);
+   const view=parseConversationRaw(buffer);
+   if(view.complete&&Object.hasOwn(r,'deleted_pages')){
+    try{
+     const deleted=parseDeletedPages(r.deleted_pages);
+     view.deleted_pages={status:deleted.status,candidates:deleted.candidates?.filter(row=>view.candidates.includes(row.conversation))??null};
+    }catch{view.deleted_pages={status:'unavailable',candidates:null};}
+   }
+   if(!current())return this.#value();
+   let result=this.#value('reported',view,raw.observation);
+   if(view.deleted_pages&&!conversationResultFits(result)){
+    view.deleted_pages={status:'too-large',candidates:null};
+    result=this.#value('reported',view,raw.observation);
+   }
+   parseConversationResult(result,q,validateResult);return this.assertCurrent(result);
   }catch(error){return this.#value(error instanceof ConversationUnsupported?'unsupported':'unavailable');}
   finally{clearTimeout(timer);if(active){for(const b of active.buffers)b.fill(0);active.buffers.length=0;}this.io.release(token);if(this.#active===active)this.#active=null;}
  }

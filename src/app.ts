@@ -232,6 +232,16 @@ export class App implements OnDestroy {
   readonly conversationManagement=signal(this.managementController.state);
   private readonly conversationController=new ConversationInventoryController(state=>this.conversationInventory.set(state));
   readonly conversationInventory=signal(this.conversationController.state);
+  readonly deletedConversationTitles=computed(()=>new Map<string,string>(
+    this.conversationInventory().view?.deleted_pages?.candidates?.map(row=>[row.conversation,row.title])??[]
+  ));
+  readonly deletedPageStatusLabels={
+    unsupported:'This Buddy version does not report deleted answer pages.',
+    'too-large':'Deleted-page information is too large to inspect.',
+    busy:'Buddy is busy. Deleted-page information is unavailable.',
+    unavailable:'Deleted-page information could not be read.',
+    conflict:'Deleted-page information changed during inspection.'
+  };
   private readonly fileCredentialController=new ModelCredentialController(state=>this.fileCredential.set(state),()=>{document.querySelectorAll<HTMLTextAreaElement>('#model-credential-value').forEach(field=>{field.value='';});});
   readonly fileCredential=signal(this.fileCredentialController.state);
   readonly fileCredentialCanSave=computed(()=>this.fileCredential().view?.state==='ready'&&!this.fileCredential().busy&&!this.fileCredentialPeerBusy()&&this.fileCredential().valid&&this.fileCredential().retained.length<8);
