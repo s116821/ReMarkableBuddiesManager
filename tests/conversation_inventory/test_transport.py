@@ -145,6 +145,37 @@ class Transport(unittest.TestCase):
                         pass
                 channel.close.assert_called_once()
 
+    def test_optional_deleted_pages_uses_fixed_read_and_preserves_ordinary_inventory(self):
+        def framed(report):
+            return json.dumps(report, ensure_ascii=False).encode() + b'\n'
+
+        root_id = '22222222-2222-4222-8222-222222222222'
+        ordinary = framed(dict(VALUE, candidates=[root_id], candidate_count=1))
+        rows = [{'conversation': root_id, 'title': 'Workshop Δ'}]
+        deleted = dict(VALUE, scope=q.DELETED_SCOPE, candidates=rows, candidate_count=1)
+        oversized_title = dict(deleted, candidates=[dict(rows[0], title='Δ' * 81)])
+        for payload, code, expected in [
+            (framed(deleted), 0, {'status': 'complete', 'candidates': rows}),
+            (ordinary, 0, {'status': 'unsupported', 'candidates': None}),
+            (b'', 2, {'status': 'unsupported', 'candidates': None}),
+            (b'PRIVATE_INVALID_OUTPUT\n', 0, {'status': 'unavailable', 'candidates': None}),
+            (framed(oversized_title), 0, {'status': 'unavailable', 'candidates': None}),
+            (b'x' * (q.MAX_RESPONSE + 1), 0, {'status': 'too-large', 'candidates': None}),
+        ]:
+            with self.subTest(code=code, status=expected['status']):
+                transport, first = self.channel(ordinary)
+                _, second = self.channel(payload, code)
+                transport.open_session.side_effect = [first, second]
+                with patch.object(q.shared, 'inspect', return_value={'boot_id': BOOT}):
+                    result = q.execute(transport, REQUEST)['_conversation_inventory_raw']
+                self.assertEqual(result['status'], 'reported')
+                self.assertEqual(base64.b64decode(result['stdout_base64']), ordinary)
+                self.assertEqual(result['deleted_pages'], expected)
+                first.exec_command.assert_called_once_with(q.COMMAND)
+                second.exec_command.assert_called_once_with(q.COMMAND + ' --deleted-pages')
+                second.sendall.assert_not_called()
+                second.close.assert_called_once()
+
     def test_timeout_stderr_bound_and_post_identity_change_close_channel(self):
         transport, channel = self.channel(REPORT)
         channel.recv_ready.return_value = False

@@ -237,7 +237,17 @@
     @if (app.conversationInventory().view; as view) {
       @if (view.status === 'complete') {
         <p data-testid="conversation-inventory-count">{{ view.candidate_count }} current supported conversation IDs observed</p>
-        @for (id of view.candidates; track id) { <p class="mt-3 font-mono break-all" data-testid="conversation-inventory-id">{{ id }}</p> }
+        @if (view.deleted_pages; as deleted) {
+          @if (deleted.status !== 'complete') { <p class="text-sm text-muted">{{ app.deletedPageStatusLabels[deleted.status] }}</p> }
+        }
+        @for (id of view.candidates; track id) {
+          <div class="mt-3">
+            @if (app.deletedConversationTitles().get(id); as title) {
+              <p class="break-words" data-testid="conversation-deleted-page">{{ title }} <span class="text-muted">· Answer page deleted</span></p>
+            }
+            <p class="font-mono break-all" data-testid="conversation-inventory-id">{{ id }}</p>
+          </div>
+        }
         <p class="text-sm text-muted">An empty result does not mean storage or retained history is empty. Later management requires separate explicit selection and a fresh inspection.</p>
       }
     }
@@ -248,7 +258,9 @@
     <label class="block mt-3" for="conversation-management-choice">Choose an ID from the current conversation snapshot</label>
     <select id="conversation-management-choice" class="ui-field block w-full max-w-full font-mono" [value]="app.conversationManagement().selection" (change)="app.selectManagement($event)" [disabled]="app.conversationManagement().busy||app.managementPeerBusy()">
       <option value="">No conversation selected</option>
-      @for (id of app.conversationInventory().view?.candidates??[]; track id) { <option [value]="id">{{ id }}</option> }
+      @for (id of app.conversationInventory().view?.candidates??[]; track id) {
+        <option [value]="id">@if (app.deletedConversationTitles().get(id); as title) { {{ title }} · Answer page deleted · }{{ id }}</option>
+      }
     </select>
     <p class="text-sm text-muted">Selecting an ID does not confirm that it can be removed. Inspect it, then prepare a fresh removal preview.</p>
     <div class="flex flex-wrap gap-3 mt-3">

@@ -12,6 +12,10 @@ MAX_REQUEST = 256
 MAX_RESPONSE = 8192
 COMMAND = '/usr/bin/env -i HOME=/home/root PATH=/opt/bin:/usr/bin:/bin REMARKABLE_BUDDIES_CONFIG=/home/root/.config/remarkable-buddies/config.json /opt/bin/reader-buddy --inspect-conversations'
 
+DELETED_COMMAND = COMMAND + ' --deleted-pages'
+ROOT_SCOPE = 'ordinary-current-root-candidates'
+DELETED_SCOPE = 'ordinary-confirmed-deleted-pages'
+
 
 def parse(raw, limit):
     if len(raw) > limit:
@@ -41,7 +45,7 @@ def uuid(value):
             and value != '00000000-0000-0000-0000-000000000000')
 
 
-def report_shape(r):
+def report_shape(r, scope=ROOT_SCOPE):
     if not isinstance(r, dict):
         raise ValueError('report refused')
     if type(r.get('report_version')) is not int or not 1 <= r['report_version'] <= 9007199254740991:
@@ -49,7 +53,7 @@ def report_shape(r):
     if r['report_version'] != 1:
         return
     exact(r, 'report_version status scope complete candidates candidate_count eligibility_evaluated mutation_authority native_authority runtime_unverified physical_reclamation local_only service_observation')
-    if (r['scope'] != 'ordinary-current-root-candidates'
+    if (r['scope'] != scope
             or r['status'] not in ('complete', 'too-large', 'unsupported', 'busy', 'unavailable', 'conflict')
             or r['runtime_unverified'] is not True or r['local_only'] is not True
             or any(r[k] is not False for k in ('eligibility_evaluated', 'mutation_authority', 'native_authority', 'physical_reclamation'))):
@@ -64,6 +68,12 @@ def report_shape(r):
         raise ValueError('report refused')
     previous = None
     for candidate in r['candidates']:
+        if scope == DELETED_SCOPE:
+            exact(candidate, 'conversation title')
+            title = candidate['title']
+            if not isinstance(title, str) or not 1 <= len(title.encode('utf-8')) <= 160:
+                raise ValueError('report refused')
+            candidate = candidate['conversation']
         if not uuid(candidate) or previous is not None and previous >= candidate:
             raise ValueError('report refused')
         previous = candidate
@@ -77,25 +87,23 @@ def request(raw):
     return v
 
 
-def execute(transport, v, deadline=None):
-    if deadline is None:
-        deadline = time.monotonic() + v['budget_ms'] / 1000
-    def remaining():
-        value = deadline - time.monotonic()
-        if value <= 0:
-            raise shared.Refusal('timeout')
-        return value
-    remaining()
-    before = shared.inspect(transport)
-    remaining()
-    if before['boot_id'] != v['boot_id']:
-        raise shared.Refusal('cable-lost')
-    channel = transport.open_session(timeout=min(2, remaining()))
+class OversizedInventory(ValueError):
+    pass
+
+
+def remaining(deadline):
+    value = deadline - time.monotonic()
+    if value <= 0:
+        raise shared.Refusal('timeout')
+    return value
+
+
+def read_report(transport, command, deadline):
+    channel = transport.open_session(timeout=min(2, remaining(deadline)))
     output = bytearray()
     try:
-        channel.settimeout(min(2, remaining()))
-        remaining()
-        channel.exec_command(COMMAND)
+        channel.settimeout(min(2, remaining(deadline)))
+        channel.exec_command(command)
         try:
             channel.shutdown_write()
         except (OSError, EOFError):
@@ -103,13 +111,14 @@ def execute(transport, v, deadline=None):
         discarded = 0
         command_deadline = min(deadline, time.monotonic() + 8)
         while True:
-            if time.monotonic() >= command_deadline:
-                raise shared.Refusal('timeout')
+            remaining(command_deadline)
             while channel.recv_ready():
+                remaining(command_deadline)
                 output.extend(channel.recv(4096))
                 if len(output) > MAX_RESPONSE:
-                    raise ValueError('oversized response')
+                    raise OversizedInventory('oversized response')
             while channel.recv_stderr_ready():
+                remaining(command_deadline)
                 discarded += len(channel.recv_stderr(4096))
                 if discarded > 8192:
                     raise ValueError('oversized diagnostics')
@@ -119,19 +128,59 @@ def execute(transport, v, deadline=None):
         code = channel.recv_exit_status()
         one_line = output.endswith(b'\n') and output.count(b'\n') == 1
         report = parse(output, MAX_RESPONSE) if code == 0 and one_line else None
-        if report is not None:
-            report_shape(report)
         status = 'reported' if report is not None else 'unsupported' if code in (2, 126, 127) else 'unavailable'
-        remaining()
-        if shared.inspect(transport) != before:
-            raise shared.Refusal('cable-lost')
-        remaining()
-        before['_conversation_inventory_raw'] = {'status': status, 'stdout_base64': base64.b64encode(output).decode('ascii') if report is not None else None}
-        return before
+        encoded = base64.b64encode(output).decode('ascii') if report is not None and command == COMMAND else None
+        return status, report, encoded
     finally:
         output[:] = b'\x00' * len(output)
         output.clear()
         channel.close()
+
+
+def inspect_deleted_pages(transport, deadline):
+    from paramiko import SSHException
+
+    # Leave time for the final identity observation and the ordinary inventory reply.
+    optional_deadline = min(deadline - 2, time.monotonic() + 4)
+    try:
+        status, report, _ = read_report(transport, DELETED_COMMAND, optional_deadline)
+        if report is None:
+            return {'status': status, 'candidates': None}
+        if isinstance(report, dict) and (
+                report.get('scope') == ROOT_SCOPE
+                or (type(report.get('report_version')) is int and report['report_version'] > 1)):
+            return {'status': 'unsupported', 'candidates': None}
+        report_shape(report, DELETED_SCOPE)
+        return {'status': report['status'], 'candidates': report['candidates']}
+    except OversizedInventory:
+        return {'status': 'too-large', 'candidates': None}
+    except (ValueError, OSError, EOFError, SSHException, shared.Refusal):
+        return {'status': 'unavailable', 'candidates': None}
+
+
+def execute(transport, v, deadline=None):
+    if deadline is None:
+        deadline = time.monotonic() + v['budget_ms'] / 1000
+    remaining(deadline)
+    before = shared.inspect(transport)
+    remaining(deadline)
+    if before['boot_id'] != v['boot_id']:
+        raise shared.Refusal('cable-lost')
+    status, report, encoded = read_report(transport, COMMAND, deadline)
+    if report is not None:
+        report_shape(report)
+    raw = {'status': status, 'stdout_base64': encoded}
+    if report is not None and report['report_version'] == 1 and report['status'] == 'complete' and report['candidates']:
+        deleted = inspect_deleted_pages(transport, deadline)
+        if len(json.dumps(deleted, ensure_ascii=False).encode('utf-8')) > 4096:
+            deleted = {'status': 'too-large', 'candidates': None}
+        raw['deleted_pages'] = deleted
+    remaining(deadline)
+    if shared.inspect(transport) != before:
+        raise shared.Refusal('cable-lost')
+    remaining(deadline)
+    before['_conversation_inventory_raw'] = raw
+    return before
 
 
 def main():
@@ -145,7 +194,7 @@ def main():
         with lock:
             if not responded:
                 responded = True
-                print(json.dumps(value), flush=True)
+                print(json.dumps(value, ensure_ascii=False), flush=True)
     try:
         v = request(sys.stdin.buffer.read(MAX_REQUEST + 1))
         deadline = time.monotonic() + v['budget_ms'] / 1000

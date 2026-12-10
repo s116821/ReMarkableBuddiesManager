@@ -16,6 +16,23 @@ test('identity-only request and guarded safe envelope never admit raw owner/repo
 test('empty and all producer refusals remain distinct with safe fields and exact nulls',async()=>{
  for(const status of ['complete','too-large','unsupported','unavailable','busy','conflict']){const f=conversationFixture();f.conversationState.report=inventoryReport([],status);const v=await f.conversations.request(identity);assert.equal(v.conversation_inventory.status,'reported');assert.equal(v.conversation_inventory.view.status,status);assert.deepEqual(v.conversation_inventory.view.candidates,status==='complete'?[]:null);assert.equal(v.conversation_inventory.view.candidate_count,status==='complete'?0:null);assert.equal(JSON.stringify(v).includes('11111111-1111-4111-8111-111111111111'),false);cleanup(f);}
 });
+test('deleted-page labels attach only to current candidates and cannot grant removal authority',async()=>{
+ const f=conversationFixture(),id='22222222-2222-4222-8222-222222222222';
+ const shown={conversation:id,title:'Workshop Δ'};
+ f.conversationState.deletedPages={status:'complete',candidates:[{conversation:'00000000-0000-4000-8000-000000000001',title:'Unmatched notebook'},shown]};
+ let result=await f.conversations.request(identity);
+ assert.deepEqual(result.conversation_inventory.view.deleted_pages,{status:'complete',candidates:[shown]});
+ assert.equal(result.conversation_inventory.view.mutation_authority,false);
+ for(const deleted of [{status:'unsupported',candidates:null},{status:'too-large',candidates:null},
+  {status:'complete',candidates:[{...shown,title:'Δ'.repeat(81)}]}]){
+  f.conversationState.deletedPages=deleted;
+  result=await f.conversations.request(identity);
+  assert.deepEqual(result.conversation_inventory.view.candidates,[id]);
+  assert.deepEqual(result.conversation_inventory.view.deleted_pages,{
+   status:deleted.status==='complete'?'unavailable':deleted.status,candidates:null});
+ }
+ cleanup(f);
+});
 test('raw observer admits real read token; Busy has no hook/cancel/I/O and late output cannot cross epoch',async()=>{
  const ref="9".repeat(64),f=conversationFixture({reference:()=>ref}),entered=defer(),gate=defer();f.conversationState.onInspect=async r=>{const owner=f.io.ownerFor('conversation-inventory',ref);assert.ok(owner);assert.equal(f.io.owns(owner),true);entered.resolve();await gate.promise;return r;};const pending=f.conversations.request(identity);await entered.promise;const before=[f.conversationState.hooks,f.observer.cancels,f.calls.length];assert.equal((await f.conversations.request(identity)).conversation_inventory.status,'busy');assert.deepEqual([f.conversationState.hooks,f.observer.cancels,f.calls.length],before);f.conversations.invalidate();gate.resolve();assert.equal((await pending).conversation_inventory.status,'unavailable');cleanup(f);
 });
