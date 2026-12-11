@@ -10,6 +10,8 @@ from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT/'host'))
+sys.path.insert(0, str(ROOT/'tests/wired'))
+from test_observer import RESIDENT_BUDDY, STANDALONE_BUDDY, command_sessions, launcher_observation
 import portable_configuration_transport as q
 
 BOOT='11111111-1111-4111-8111-111111111111'
@@ -59,9 +61,9 @@ class Completion(unittest.TestCase):
         clock = [0.0]
         raw = (json.dumps(report('inspect'))+'\n').encode()
         channel = ScheduledChannel(clock, [(0, raw), *trailing], stderr, eof)
-        transport = Mock(); transport.open_session.return_value = channel
+        transport = Mock(); command_sessions(transport, channel)
         def sleep(value): clock[0] += value
-        with patch.object(q.time, 'monotonic', side_effect=lambda:clock[0]), patch.object(q.time, 'sleep', side_effect=sleep), patch.object(q.shared, 'inspect', return_value={'boot_id':BOOT}):
+        with patch.object(q.time, 'monotonic', side_effect=lambda:clock[0]), patch.object(q.time, 'sleep', side_effect=sleep), patch.object(q.shared, 'inspect', return_value=launcher_observation(BOOT)):
             try: result = q.execute(transport, REQUEST, deadline=.08)
             except Exception as error: result = error
         self.assertTrue(channel.closed)
@@ -109,32 +111,83 @@ class Transport(unittest.TestCase):
             with self.assertRaises((ValueError,UnicodeError)):q.request(raw)
     def channel(self, raw, code=0):
         channel=Mock();channel.recv_ready.side_effect=[True,False,False];channel.recv.side_effect=[raw,b''];channel.recv_stderr_ready.return_value=False;channel.recv_stderr.return_value=b'';channel.exit_status_ready.return_value=True;channel.recv_exit_status.return_value=code
-        transport=Mock();transport.open_session.return_value=channel;return transport,channel
+        transport=Mock();command_sessions(transport,channel);return transport,channel
     def test_fixed_export_inspect_and_apply_commands_exact_stdin_and_one_eof(self):
         for selector,body in [('export',None),('inspect',None),('apply',dict(intent=INTENT,artifact=ARTIFACT)),('status',dict(intent=INTENT))]:
             value=request(selector,body);raw=(json.dumps(report(selector),ensure_ascii=False)+'\n').encode();transport,channel=self.channel(raw)
-            with patch.object(q.shared,'inspect',return_value={'boot_id':BOOT}):result=q.execute(transport,value)
-            expected=q.EXPORT if selector=='export' else q.PREFIX+selector+('' if selector=='inspect' else ' --portable-configuration-input -')
+            executable = RESIDENT_BUDDY if selector != 'export' else STANDALONE_BUDDY
+            if executable == RESIDENT_BUDDY:
+                command_sessions(transport, channel, executable)
+            sample = launcher_observation(BOOT, executable if executable == RESIDENT_BUDDY else None)
+            with patch.object(q.shared, 'inspect', return_value=sample):
+                result = q.execute(transport, value)
+            if selector == 'export':
+                expected = f'{q.EXPORT_PREFIX} {executable} --export-portable-configuration {q.CONFIG}'
+            else:
+                expected = f'{q.COMMAND_PREFIX} {executable} --portable-configuration-operation {selector}'
+                if selector != 'inspect':
+                    expected += ' --portable-configuration-input -'
             channel.exec_command.assert_called_once_with(expected);channel.shutdown_write.assert_called_once();channel.close.assert_called_once()
             if body is None:channel.sendall.assert_not_called()
             else:self.assertEqual(channel.sendall.call_args.args[0],base64.b64decode(value['input_base64']))
             self.assertEqual(base64.b64decode(result['_portable_raw']['stdout_base64']),raw)
     def test_exact_output_cap_and_changed_identity_or_partial_output_close_owned_channel(self):
         raw=(json.dumps(report('inspect'))+'\n').encode();padded=raw[:-1]+b' '*(16384-len(raw))+b'\n';transport,channel=self.channel(padded)
-        with patch.object(q.shared,'inspect',return_value={'boot_id':BOOT}):self.assertEqual(len(base64.b64decode(q.execute(transport,REQUEST)['_portable_raw']['stdout_base64'])),16384)
+        with patch.object(q.shared,'inspect',return_value=launcher_observation(BOOT)):self.assertEqual(len(base64.b64decode(q.execute(transport,REQUEST)['_portable_raw']['stdout_base64'])),16384)
         for value in [b'x'*16385,b'\xff\n',b'{"report_version":1,"report_version":1}\n']:
             transport,channel=self.channel(value)
-            with patch.object(q.shared,'inspect',return_value={'boot_id':BOOT}):
+            with patch.object(q.shared,'inspect',return_value=launcher_observation(BOOT)):
                 with self.assertRaises((ValueError,UnicodeError)):q.execute(transport,REQUEST)
             channel.close.assert_called_once()
         transport,channel=self.channel(b'{}\n{}\n')
-        with patch.object(q.shared,'inspect',return_value={'boot_id':BOOT}):self.assertIsNone(q.execute(transport,REQUEST)['_portable_raw']['stdout_base64'])
+        with patch.object(q.shared,'inspect',return_value=launcher_observation(BOOT)):self.assertIsNone(q.execute(transport,REQUEST)['_portable_raw']['stdout_base64'])
         channel.close.assert_called_once()
         transport,channel=self.channel(raw)
-        with patch.object(q.shared,'inspect',side_effect=[{'boot_id':BOOT},{'boot_id':'changed'}]):
+        with patch.object(q.shared,'inspect',side_effect=[launcher_observation(BOOT),{'boot_id':'changed'}]):
             with self.assertRaises(q.shared.Refusal):q.execute(transport,REQUEST)
         channel.close.assert_called_once()
     def test_early_invalid_stdin_never_echoes_private_data_or_reads_config(self):
         result=subprocess.run([sys.executable,str(ROOT/'host/portable_configuration_transport.py')],input=b'PRIVATE_CANARY',capture_output=True,timeout=3)
         self.assertEqual(result.returncode,0);self.assertEqual(result.stderr,b'');self.assertNotIn(b'PRIVATE_CANARY',result.stdout);self.assertIsNone(json.loads(result.stdout)['portable_configuration_raw']['stdout_base64'])
+
+class SharedPreferences(unittest.TestCase):
+    def test_fixed_selector_and_exact_original_status_stdin(self):
+        import shared_preferences_transport as shared_preferences
+
+        guard = dict(group=BOOT, mode_epoch=BOOT, store_generation=BOOT,
+                     local_config_sha256='a'*64, binding_sha256='b'*64,
+                     selection={'kind': 'absent'})
+        body = dict(shared_preferences_version=1, operation=BOOT, guard=guard,
+                    patch_sha256='c'*64)
+        wire = request('status', body)
+        self.assertEqual(shared_preferences.request(json.dumps(wire).encode()), wire)
+        with self.assertRaises(ValueError):
+            shared_preferences.request(json.dumps(request('status', dict(body, patch=ARTIFACT))).encode())
+        with self.assertRaises(ValueError):
+            shared_preferences.request(json.dumps(dict(wire, selector='status; id')).encode())
+
+        raw = (json.dumps(dict(report_version=1, operation='status', status='ok',
+                               disposition='local-committed', runtime_activation='unverified',
+                               original_operation=BOOT, guard=guard, patch_sha256=body['patch_sha256'])) + '\n').encode()
+        with self.assertRaises(ValueError):
+            shared_preferences.report_shape(dict(report_version=1, operation='status', status='unknown',
+                                                 runtime_activation='unverified', data=None), 'status')
+        clock = [0.0]
+        channel = ScheduledChannel(clock, [(0, raw)])
+        channel.exec_command = Mock()
+        channel.sendall = Mock()
+        channel.shutdown_write = Mock()
+        transport = Mock()
+        transport.open_session.return_value = channel
+        with patch.object(q.time, 'monotonic', side_effect=lambda: clock[0]), \
+                patch.object(q.time, 'sleep', side_effect=lambda value: clock.__setitem__(0, clock[0] + value)), \
+                patch.object(q.shared, 'inspect', return_value=launcher_observation(BOOT)):
+            observed = shared_preferences.invoke(transport, wire, deadline=.08)
+        channel.exec_command.assert_called_once_with(
+            shared_preferences.PREFIX + 'status --shared-preferences-input -')
+        channel.sendall.assert_called_once_with(base64.b64decode(wire['input_base64']))
+        channel.shutdown_write.assert_called_once()
+        self.assertTrue(channel.closed)
+        self.assertEqual(base64.b64decode(observed['_portable_raw']['stdout_base64']), raw)
+
 if __name__=='__main__':unittest.main()

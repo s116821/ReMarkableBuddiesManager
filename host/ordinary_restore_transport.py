@@ -7,12 +7,13 @@ import sys
 import threading
 import time
 import wired_observer as shared
+from personalization_transport import COMMAND_PREFIX, confirm_executable, select_backup_executable
 
 MAX_REQUEST = 24576
 MAX_RESPONSE = 16384
-PREFIX = '/usr/bin/env -i HOME=/home/root PATH=/opt/bin:/usr/bin:/bin REMARKABLE_BUDDIES_CONFIG=/home/root/.config/remarkable-buddies/config.json /opt/bin/reader-buddy --restore-operation '
 SELECTORS = {'prepare': 1, 'apply': 1, 'status': 1,
-             'prepare-notebook': 2, 'apply-notebook': 2, 'status-notebook': 2}
+             'prepare-notebook': 2, 'apply-notebook': 2, 'status-notebook': 2,
+             'prepare-replacement': 3, 'apply-replacement': 3, 'status-replacement': 3}
 
 
 def parse(raw, limit):
@@ -74,7 +75,8 @@ def intent(value, source, version=1):
             or not all(digest(value[k]) for k in fields if k.endswith('sha256') and k != 'staged_configuration_sha256')
             or value['staged_configuration_sha256'] is not None and not digest(value['staged_configuration_sha256'])
             or type(value['complete_media']) is not bool
-            or version == 2 and value['complete_media'] is not True
+            or version != 1 and value['complete_media'] is not True
+            or version == 3 and value['staged_configuration_sha256'] is not None
             or value['config_path_sha256'] != path_hash('config', '/home/root/.config/remarkable-buddies/config.json')
             or value['source_path_sha256'] != path_hash('source', source)):
         raise ValueError('intent refused')
@@ -93,7 +95,7 @@ def request(raw):
         raise ValueError('input refused')
     body = parse(decoded, 16384)
     version = SELECTORS[v['selector']]
-    if v['selector'] in ('prepare', 'prepare-notebook'):
+    if v['selector'] in ('prepare', 'prepare-notebook', 'prepare-replacement'):
         exact(body, 'restore_version operation source')
         if (type(body['restore_version']) is not int or body['restore_version'] != version
                 or not uuid(body['operation']) or not source_path(body['source'])):
@@ -132,12 +134,14 @@ def execute(transport, v, deadline=None):
     remaining()
     if before['boot_id'] != v['boot_id']:
         raise shared.Refusal('cable-lost')
+    selection = select_backup_executable(transport, before, deadline=deadline)
+    executable = selection[0]
     channel = transport.open_session(timeout=min(2, remaining()))
     output = bytearray()
     try:
         channel.settimeout(min(2, remaining()))
         remaining()
-        channel.exec_command(PREFIX + v['selector'] + ' --restore-input -')
+        channel.exec_command(f"{COMMAND_PREFIX} {executable} --restore-operation {v['selector']} --restore-input -")
         channel.sendall(base64.b64decode(v['input_base64'], validate=True))
         try:
             channel.shutdown_write()
@@ -166,8 +170,7 @@ def execute(transport, v, deadline=None):
             report_shape(report, v['selector'])
         status = 'reported' if report is not None else 'unsupported' if code in (2, 126, 127) else 'unavailable'
         remaining()
-        if shared.inspect(transport) != before:
-            raise shared.Refusal('cable-lost')
+        confirm_executable(transport, before, selection, deadline=deadline)
         remaining()
         before['_ordinary_restore_raw'] = {'status': status, 'stdout_base64': base64.b64encode(output).decode('ascii') if report is not None else None}
         return before

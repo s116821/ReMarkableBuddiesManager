@@ -16,22 +16,32 @@ That legacy section supports ordinary format1 archives and an existing ordinary 
 
 ## Notebook archives
 
-The separate **Restore a notebook archive on this tablet** section supports ordinary format4 archives from the same actor as an existing ready local notebook store. Use **Preview notebook restore**, review the result, then **Confirm notebook restore**. Both the source archive and resulting data must have complete media. Shared, selected, cross-actor and empty-device restore are not supported.
+In **Export & restore**, choose **Restore an archive** and **Notebook data**. Enter the archive’s full path on the wired tablet, choose **Preview notebook restore**, review the result, then **Confirm notebook restore**. The archive and resulting data must have complete media.
 
-The notebook flow has the same private-input clearing, deliberate confirmation, original-attempt checking and honest uncertainty behavior described above. It keeps its own bounded in-memory attempts; neither section can redeem the other's references. Both share the same maintenance lock with every other operation. Disconnect and observation changes invalidate previews, and closing the host disposes of private originals. Neither flow downloads archives, restores native pages, activates settings or restarts Buddy.
+Format 4 and compatible format 6 archives can restore to their original tablet. On a replacement tablet, the existing preview accepts a compatible data-only format 6 archive with empty, initialized Buddy storage in Local-only mode or with no saved mode. The replacement keeps its own identity and settings. Imported turns keep their authors, and new turns belong to the replacement tablet.
 
-Notebook transport uses only `prepare-notebook`, `apply-notebook` and `status-notebook`, with request/report version2. It retains the exact original fourteen-field intent and existing version1 path-fingerprint domains. There is no fallback to legacy commands when the installed producer lacks notebook support. Successful Apply reports verified disk readback; a successful Status reports the current desired generation with that flag false and preserves the original Apply outcome.
+For a previous tablet’s backup in Google Drive, use **Backup & sync → Cloud backups** on the wired replacement. Download and verify the selected revision, then choose **Preview backup data restore** to open the same notebook restore preview. [Find a previous tablet’s backup](drive-auth.md)
+
+The notebook flow has the same private-input clearing, deliberate confirmation and original-attempt checking described above. It keeps its own bounded in-memory attempts. Each reference belongs to one restore family. Both share the same maintenance lock with every other operation. Disconnect and observation changes invalidate previews, and closing the host disposes of private originals. Restore only changes Buddy-owned data on disk.
+
+Manager keeps the original restore family through confirmation and subsequent status checks. Each family retains the original fourteen-field intent and existing path fingerprints. A successful Apply verifies the data on disk. A successful Status observes the expected generation and preserves the original Apply outcome.
 
 ## Manual producer equivalent
 
-Ordinary repository tools and the public producer contract suffice; no private account, plugin or board is required. Use the existing identity-verified wired SSH setup and fixed command below with selector exactly `prepare`, `apply` or `status`:
+Use the selector for the intended restore over the verified wired connection.
+
+| Restore | Request and report version | Prepare | Apply | Status |
+| --- | --- | --- | --- | --- |
+| Ordinary archive | 1 | `prepare` | `apply` | `status` |
+| Notebook on its original tablet | 2 | `prepare-notebook` | `apply-notebook` | `status-notebook` |
+| Verified notebook backup on a replacement tablet | 3 | `prepare-replacement` | `apply-replacement` | `status-replacement` |
 
 ```text
 /usr/bin/env -i HOME=/home/root PATH=/opt/bin:/usr/bin:/bin REMARKABLE_BUDDIES_CONFIG=/home/root/.config/remarkable-buddies/config.json /opt/bin/reader-buddy --restore-operation SELECTOR --restore-input -
 ```
 
-Send one bounded JSON packet through private stdin followed by EOF. Prepare is exactly `{restore_version:1,operation:NEW_NONNIL_UUID,source:EXACT_ABSOLUTE_TABLET_ARCHIVE_PATH}`. Read the full preview before authorizing mutation. Retain the returned original fourteen-field intent and exact source privately in bounded process memory; Apply and Status use exactly `{source:ORIGINAL_SOURCE,intent:ORIGINAL_INTENT}`. No path in shell arguments/environment/history, no raw packet logging/persistence, no second Apply, condition substitution, rollback or stage-cleanup shortcut. Status is explicit and read-only. Complete stdin/report cap is16,384bytes; the later original packet must fit before treating Prepare as usable. Preserve the existing finite transport deadlines.
+Send one JSON packet through private stdin followed by EOF. Prepare takes `{restore_version:VERSION,operation:NEW_NONNIL_UUID,source:EXACT_ABSOLUTE_TABLET_ARCHIVE_PATH}` using the numeric version in the table. Review the preview before applying it. Keep the exact source and the returned fourteen-field intent in private process memory. Apply and Status take `{source:ORIGINAL_SOURCE,intent:ORIGINAL_INTENT}` using the selectors from the same row. Keep paths and packets out of arguments, environment variables, shell history and logs. Send Apply once, then use the read-only Status to check the result. The complete input, original packet and report must each fit within 16,384 bytes. The existing transport deadlines apply.
 
 The central `restore-ordinary-archive-companion` change owns the detailed consumer contract, literal vectors and current qualification record. The unchanged ordinary-owned-restore capability/archived producer contract owns safe roots, overlap, configuration/source fingerprint domains, ordinary Store custody, same-mutex additive publication and complete desired readback. Source/synthetic helper/UI results alone do not establish retained Windows/Linux, real tablet/native or runtime qualification; exact reviewed results must identify which gates passed.
 
-For the notebook family, select the corresponding explicit notebook command above and send `restore_version:2` to Prepare. Apply and Status still use the unchanged original `{source,intent}` packet. Central `restore-notebook-archive-companion` documents this consumer; the archived `restore-ordinary-notebook-archive` producer contract documents its same-actor notebook custody and lineage rules.
+The central `restore-notebook-archive-companion` and `document-scoped-buddy-sync` changes cover same-tablet and replacement notebook restores.
