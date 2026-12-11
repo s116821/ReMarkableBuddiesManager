@@ -47,6 +47,71 @@ class Peer(paramiko.ServerInterface):
         return True
 
 
+BUDDY_LAUNCHER_QUERY = 'systemctl show --no-pager --property=ExecStart --value reader-buddy.service'
+STANDALONE_BUDDY = '/opt/bin/reader-buddy'
+RESIDENT_BUDDY = '/home/root/.local/lib/remarkable-buddies/reader-buddy'
+
+
+def launcher_observation(boot, executable=None):
+    return {'boot_id': boot, 'service': {'LoadState': 'loaded' if executable else 'not-found'}}
+
+
+def launcher_record(executable):
+    if executable is None:
+        return b''
+    return f'{{ path={executable} ; argv[]={executable} ; ignore_errors=no }}\n'.encode()
+
+
+def mock_launcher(executable):
+    channel = Mock()
+    value = launcher_record(executable)
+    if value:
+        channel.recv_ready.side_effect = [True, False, False]
+        channel.recv.return_value = value
+    else:
+        channel.recv_ready.return_value = False
+    channel.recv_stderr_ready.return_value = False
+    channel.exit_status_ready.return_value = True
+    channel.recv_exit_status.return_value = 0
+    return channel
+
+
+def command_sessions(transport, channel, executable=None, *, after=None):
+    first = mock_launcher(executable)
+    last = mock_launcher(executable if after is None else after)
+    transport.open_session.side_effect = [first, channel, last]
+    return first, last
+
+
+class LauncherPeer(Peer):
+    def __init__(self, executable=None, *, after=None):
+        super().__init__()
+        self.executable, self.after = executable, after
+        self.launcher_reads = 0
+
+    def check_channel_exec_request(self, channel, command):
+        name = command.decode()
+        if name not in (o.COMMAND, BUDDY_LAUNCHER_QUERY):
+            return super().check_channel_exec_request(channel, command)
+        self.commands.append(name)
+        if name == o.COMMAND:
+            state = 'not-found' if self.executable is None else 'loaded'
+            output = f'armv7l\nLoadState={state}\nActiveState=inactive\nSubState=dead\n'.encode()
+        else:
+            executable = self.after if self.launcher_reads and self.after is not None else self.executable
+            self.launcher_reads += 1
+            output = launcher_record(executable)
+
+        def send():
+            if output:
+                channel.sendall(output)
+            channel.send_exit_status(0)
+            channel.shutdown_write()
+
+        threading.Thread(target=send, daemon=True).start()
+        return True
+
+
 class InspectorPeer(Peer):
     def __init__(self, output, code=0):
         super().__init__()
@@ -309,6 +374,52 @@ class ObserverTests(unittest.TestCase):
         transport.auth_publickey.assert_called_once()
         self.assertTrue(sock.close.called)
         transport.close.assert_called_once()
+
+    def test_matching_final_snapshot_requires_valid_settled_watcher(self):
+        for unsettled, expected in ((False, 'cable-lost'), (True, 'timeout')):
+            with self.subTest(unsettled=unsettled):
+                foreground = threading.get_ident()
+                final_snapshot = threading.Event()
+                watcher_snapshot = threading.Event()
+                watcher_closed = threading.Event()
+                release_watcher = threading.Event()
+                sock, transport, notices = Mock(), Mock(), Mock()
+                notices.close.side_effect = watcher_closed.set
+                reads = 0
+
+                def receive(_):
+                    if not final_snapshot.wait(5):
+                        raise socket.timeout()
+
+                def snapshot(_):
+                    nonlocal reads
+                    if threading.get_ident() != foreground:
+                        watcher_snapshot.set()
+                        if unsettled:
+                            release_watcher.wait(5)
+                            return {'generation': 1}
+                        return {'generation': 2}
+                    reads += 1
+                    if reads == 3:
+                        final_snapshot.set()
+                        boundary = watcher_snapshot if unsettled else watcher_closed
+                        self.assertTrue(boundary.wait(5))
+                    return {'generation': 1}
+
+                notices.recv.side_effect = receive
+                try:
+                    with patch.object(paramiko, 'Transport', return_value=transport), \
+                         patch.object(o, 'accept_key'), patch.object(o, 'read_key'), \
+                         self.assertRaises(o.Refusal) as refusal:
+                        o.observe({}, snapshot=snapshot, dial=lambda _: sock,
+                                  inspection=lambda _: {'model': 'stale'}, notices=notices)
+                    self.assertEqual(refusal.exception.status, expected)
+                    self.assertEqual(reads, 3)
+                    self.assertTrue(sock.close.called)
+                    transport.close.assert_called_once()
+                finally:
+                    release_watcher.set()
+                    self.assertTrue(watcher_closed.wait(5))
 
 
 
