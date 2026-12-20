@@ -66,8 +66,7 @@ jobs:
               assert re.fullmatch('[0-9a-f]{40}', pin[name])
           assert re.fullmatch('[0-9a-f]{64}', pin['cargoLockSha256'])
           subprocess.run(['git', 'check-ignore', '-q', 'out/buddy-oracle-source'], check=True)
-          # These inputs must be prepared/reviewed by Root. Missing is a hard failure,
-          # never a manufactured root grant or a 'complete' placeholder notice.
+          # Require the reviewed license inputs for both packaged host tools.
           directory = Path('cicd/host-oracle-notices')
           for name in ('x86_64-unknown-linux-gnu.toml', 'x86_64-pc-windows-msvc.toml',
                        'windows-vendor-inputs.json'):

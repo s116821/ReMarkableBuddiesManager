@@ -138,8 +138,8 @@ export class FirstConfigurationController {
   }
 
   discard({reviewOnly = false} = {}) {
-    // On navigation, retire only an idle Save action. Keep the observed state for storage setup.
-    if (reviewOnly && (this.active || !this.review)) return;
+    // A late Review must not re-enable Save after navigation. Keep active saves and checks.
+    if (reviewOnly && (this.active ? this.active.request.action !== 'review' : !this.review)) return;
     if (this.active) void this.stop();
     this.generation++;
     const review = this.review;

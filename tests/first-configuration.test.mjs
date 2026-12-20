@@ -149,10 +149,25 @@ test('actual controller discards a queued confirmation and retains uncertainty a
   assert.equal(f.state.calls.length, 1);
   assert.equal(controller.state.reference, null);
 
+  f.state.hold = Promise.withResolvers();
+  const pendingReview = controller.run('review', tablet, f.run, pause);
+  await tick();
+  controller.discard({reviewOnly: true});
+  assert.equal(f.state.calls.at(-1).signal.aborted, true);
+  f.state.hold.resolve();
+  await pendingReview;
+  await tick();
+  assert.equal(controller.state.busy, false);
+  assert.equal(controller.state.status, 'invalidated');
+  assert.equal(controller.state.reference, null);
+  f.state.hold = null;
+
   await controller.run('review', tablet, f.run, pause);
   f.state.hold = Promise.withResolvers();
   const create = controller.run('create', tablet, f.run, pause);
   await tick();
+  controller.discard({reviewOnly: true});
+  assert.equal(f.state.calls.at(-1).signal.aborted, false);
   const stopping = controller.stop();
   await tick();
   assert.equal(controller.state.busy, true);
