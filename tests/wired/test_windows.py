@@ -288,8 +288,10 @@ class WindowsNative(unittest.TestCase):
         fields = ','.join(ADAPTER)
         script = "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false); @(Get-CimInstance -Namespace root/StandardCimv2 -ClassName MSFT_NetAdapter | Select-Object " + fields + ') | ConvertTo-Json -Compress'
         powershell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+        # The reference process starts PowerShell and enumerates every adapter.
+        # Each production query below still has its own three-second deadline.
         done = subprocess.run([str(powershell), '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
-            capture_output=True, check=True, timeout=3, creationflags=subprocess.CREATE_NO_WINDOW)
+            capture_output=True, check=True, timeout=15, creationflags=subprocess.CREATE_NO_WINDOW)
         self.assertEqual(done.stderr, b'')
         rows = json.loads(done.stdout.decode('utf-8-sig'))
         if isinstance(rows, dict): rows = [rows]
