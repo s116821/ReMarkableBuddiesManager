@@ -6,10 +6,10 @@ import sys
 import threading
 import time
 import wired_observer as shared
+from personalization_transport import COMMAND_PREFIX, confirm_executable, select_backup_executable
 
 MAX_REQUEST = 256
 MAX_RESPONSE = 16384
-COMMAND = '/usr/bin/env -i HOME=/home/root PATH=/opt/bin:/usr/bin:/bin REMARKABLE_BUDDIES_CONFIG=/home/root/.config/remarkable-buddies/config.json /opt/bin/reader-buddy --sync-mode-operation inspect'
 
 
 def parse(raw, limit):
@@ -40,10 +40,12 @@ def execute(transport, v):
     before = shared.inspect(transport)
     if before['boot_id'] != v['boot_id']:
         raise shared.Refusal('cable-lost')
+    selection = select_backup_executable(transport, before)
+    executable = selection[0]
     channel = transport.open_session(timeout=2)
     try:
         channel.settimeout(2)
-        channel.exec_command(COMMAND)
+        channel.exec_command(f'{COMMAND_PREFIX} {executable} --sync-mode-operation inspect')
         try:
             channel.shutdown_write()
         except (OSError, EOFError):
@@ -68,8 +70,7 @@ def execute(transport, v):
         one_line = output.endswith(b'\n') and output.count(b'\n') == 1
         report = parse(output, MAX_RESPONSE) if code == 0 and one_line else None
         status = 'reported' if report is not None else 'unsupported' if code in (2, 126, 127) else 'unavailable'
-        if shared.inspect(transport) != before:
-            raise shared.Refusal('cable-lost')
+        confirm_executable(transport, before, selection)
         before['_saved_mode'] = {'status': status, 'report': report}
         return before
     finally:

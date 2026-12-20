@@ -7,7 +7,7 @@ import {parseRestoreRaw,parseNotebookRestoreRaw,parseNotebookRestoreIntent} from
 import {parseRestoreResult,parseNotebookRestoreResult} from '../host/ordinary-restore-protocol.mjs';
 import {validateResult} from '../host/observation-protocol.mjs';
 import {restoreFixture,restoreReport} from './fixtures/ordinary-restore.mjs';
-import {notebookFixture,notebookReport,notebookIntent,notebookPreview,source,tablet,identity,defer} from './fixtures/notebook-restore.mjs';
+import {notebookFixture,notebookReport,replacementNotebookReport,notebookIntent,notebookPreview,source,tablet,identity,defer} from './fixtures/notebook-restore.mjs';
 const raw=r=>Buffer.from(JSON.stringify(r)+'\n');
 const context={source,operation:notebookIntent.operation,intent:notebookIntent,preview:notebookPreview};
 const prepared=()=>notebookReport('prepare-notebook',{restore_version:2,operation:context.operation,source});
@@ -20,6 +20,7 @@ test('notebook private admission keeps explicit versions, selectors and actual v
   const v=structuredClone(r);mutate(v);assert.throws(()=>parseNotebookRestoreRaw(raw(v),'prepare',context));
  }
  assert.throws(()=>new OrdinaryRestoreHost({family:'auto'}));
+ assert.throws(()=>new OrdinaryRestoreHost({family:'replacement'}));
 });
 
 test('notebook completeness is mandatory at every positive boundary; legacy incomplete target stays valid',()=>{
@@ -40,7 +41,7 @@ test('notebook completeness is mandatory at every positive boundary; legacy inco
  }
 });
 
-test('notebook host binds original exact packet, never falls back, and preserves uncertain Apply history',async t=>{
+test('a same-actor Ready pins version 2 and preserves uncertain Apply history',async t=>{
  for(const original of ['unknown','not-activated']){
   const f=notebookFixture();t.after(()=>f.host.dispose());f.state.apply=original;
   const q=request('prepare'),ready=await f.host.request(q),ref=ready.ordinary_restore.reference;
@@ -94,4 +95,46 @@ test('fixed notebook controller cannot invoke legacy capability and cancellation
  await c.confirm(adapter,tablet,async()=>true);assert.equal(c.state.view.state,'unknown');
  f.state.status='desired-generation-observed';await c.status(adapter,tablet,c.state.retained[0],async()=>true);
  assert.equal(c.state.view.apply_outcome,'unknown');assert.equal(c.state.retained.length,0);assert.equal(c.state.draft,'');
+});
+
+test('a local replacement preview pins version 3 through explicit confirmation and original Status', async t => {
+ const h = notebookFixture({report: replacementNotebookReport});
+ t.after(() => h.host.dispose());
+ const q = request('prepare');
+ const ready = await h.host.request(q);
+ const {reference, report, preview} = ready.ordinary_restore;
+ assert.equal(report.operation, 'prepare-replacement');
+ assert.equal(preview.target.configuration_included, false);
+ assert.deepEqual(h.calls.map(call => call.selector), ['prepare-notebook', 'prepare-replacement']);
+ const [ordinary, replacement] = h.calls.map(call => call.body);
+ assert.deepEqual(replacement, {...ordinary, restore_version: 3});
+ const confirm = await h.use('confirm', reference);
+ assert.equal(confirm.ordinary_restore.apply_outcome, 'unknown');
+ await h.use('confirm', reference);
+ h.state.status = 'desired-generation-observed';
+ const observed = await h.use('status', reference);
+ assert.equal(observed.ordinary_restore.state, 'desired-generation-observed');
+ assert.equal(observed.ordinary_restore.apply_outcome, 'unknown');
+ assert.deepEqual(h.calls.map(call => call.selector), ['prepare-notebook', 'prepare-replacement', 'apply-replacement', 'status-replacement']);
+ assert.equal(h.calls[3].input, h.calls[2].input);
+ assert.equal(h.calls[2].body.intent.operation, replacement.operation);
+ assert.equal(h.calls[2].body.source, source);
+ assert.equal(JSON.stringify(ready).includes(source), false);
+});
+
+test('local replacement admission never probes after a lost or non-unsupported notebook response', async t => {
+ for (const status of ['busy', 'conflict', 'unavailable', 'malformed', 'missing']) {
+  const h = notebookFixture({report: replacementNotebookReport});
+  t.after(() => h.host.dispose());
+  if (status === 'missing') {
+   const run = h.observer.run;
+   h.observer.run = async function (...args) {
+    const result = await run.apply(this, args);
+    return {...result, ordinary_restore_raw: {status: 'unsupported', stdout_base64: null}};
+   };
+  } else h.state.onRaw = value => status === 'malformed' ? {...value, operation: 'prepare-replacement'} : {...value, status};
+  const value = await h.prepare();
+  assert.equal(value.ordinary_restore.preview, null);
+  assert.deepEqual(h.calls.map(call => call.selector), ['prepare-notebook'], status);
+ }
 });

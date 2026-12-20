@@ -1,7 +1,9 @@
 """Fixed command and readback tests with synthetic wired observations."""
+import io
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 import tempfile
@@ -174,6 +176,58 @@ esac
             with self.subTest(selector=selector):
                 self.assertEqual(self.exercise(selector, expected=expected),
                                  (({'report_version': 1, 'operation': selector, 'state': state}, digest), 1))
+
+    def test_rm1_first_setup_accepts_home_creation_and_refuses_identity_changes(self):
+        service = dict(SERVICE, LoadState='not-found')
+        observation = dict(OBSERVATION, service=service, model='reMarkable 1',
+                           architecture='armv7l', firmware='3.29.1.0', firmware_conflict=False)
+        database = (b'P:remarkable-buddies\nV:0.80.0-r0\nA:armv7\nD:rm1 remarkable-os=3.29.1.0-r0\n'
+                    b'F:home/root/.local/lib/remarkable-buddies\nR:reader-buddy\n')
+        report = {'report_version': 1, 'operation': 'create-initial', 'state': 'created'}
+        for changed in (None, RESIDENT, '/home/root'):
+            with self.subTest(changed=changed):
+                transport, submitted = Mock(), Mock()
+                sftp = Mock()
+                sftp.normalize.return_value = wired.VELLUM_DATABASE
+                sftp.open.side_effect = lambda *_: io.BytesIO(database)
+
+                def lstat(path):
+                    if path == wired.VELLUM_EXTRA_LAYER:
+                        raise FileNotFoundError(path)
+                    if path == wired.VELLUM_DATABASE:
+                        return Mock(st_mode=stat.S_IFREG | 0o644, st_uid=0, st_gid=0,
+                                    st_size=len(database), st_mtime=1)
+                    if path == RESIDENT:
+                        return Mock(st_mode=stat.S_IFREG | 0o755, st_uid=0, st_gid=0, st_size=1024,
+                                    st_mtime=2 if submitted.called and changed == RESIDENT else 1)
+                    # create-initial creates .config directly under /home/root on a fresh tablet.
+                    home_grew = submitted.called and path == '/home/root'
+                    mode = 0o750 if home_grew and changed == path else 0o700
+                    return Mock(st_mode=stat.S_IFDIR | mode, st_uid=0, st_gid=0,
+                                st_size=128 if home_grew else 64, st_mtime=2 if home_grew else 1)
+
+                sftp.lstat.side_effect = lstat
+
+                def exchange(peer, command, _, output, limit, on_submit, *, require_eof):
+                    self.assertIs(peer, transport)
+                    self.assertEqual(command, f'{ENV} {RESIDENT} --configuration-operation create-initial')
+                    self.assertTrue(require_eof)
+                    on_submit()
+                    output.extend(json.dumps(report).encode() + b'\n')
+                    return 0
+
+                with (patch.object(wired, 'inspect', side_effect=lambda _: observation.copy()),
+                      patch.object(personalization, 'reply', return_value=(0, b'')),
+                      patch('paramiko.SFTPClient.from_transport', return_value=sftp),
+                      patch.object(config.transport_common, 'exchange_no_input', side_effect=exchange)):
+                    value = frame('create-initial', service=service)
+                    if changed is None:
+                        result = config.execute(transport, value, time.monotonic() + 3, submitted)
+                        self.assertEqual(result['_first_config'], (report, None))
+                    else:
+                        with self.assertRaisesRegex(wired.Refusal, 'cable-lost'):
+                            config.execute(transport, value, time.monotonic() + 3, submitted)
+                submitted.assert_called_once()
 
     def test_changed_binary_refuses_before_dispatch_or_leaves_possible_after_dispatch(self):
         selector = 'create-existing-default'

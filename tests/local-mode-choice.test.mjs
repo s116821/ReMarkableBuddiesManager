@@ -32,6 +32,26 @@ test('receipts require exact original identity/fingerprint and truthful epoch cl
  for(const mutate of [r=>{r.data.receipt.operation='11111111-1111-4111-8111-111111111111';},r=>{r.data.receipt.expected=hash('other');},r=>{r.data.receipt.request_sha256=hash('other');},r=>{r.data.receipt.mode.extra=true;},r=>{r.data.receipt_status='historical';},r=>{r.activation_performed=true;},r=>{r.incomplete=true;},r=>{r.report_version=2;},r=>{r.extra=true;}]){const r=structuredClone(base);mutate(r);assert.throws(()=>parseLocalModeReport(r,'choose',context));}
  const historical=reports['original-historical-retry'];assert.equal(parseLocalModeReport(historical,'choose',{original:originalFor(historical.data.receipt),request_sha256:historical.data.receipt.request_sha256}).receipt.historical,true);
 });
+test('isolated choice verifies the original grant and current backup receipt without exposing the binding',()=>{
+ const report=structuredClone(reports['choose-local-current']);
+ const {current_snapshot:current,receipt}=report.data;
+ const choice={kind:'isolated-backup',binding_sha256:hash('tablet grant')};
+ const original={...originalFor(receipt),choice};
+ const mode={...choice,backup:'55555555-5555-4555-8555-555555555555'};
+ receipt.mode={...mode};
+ current.mode={...mode};
+ receipt.request_sha256=hash(JSON.stringify([original.expected.actor,original.expected.sha256,choice]));
+ const context={original,request_sha256:receipt.request_sha256};
+ assert.deepEqual(parseLocalModeReport(report,'choose',context).receipt,{kind:choice.kind,epoch:receipt.epoch,historical:false});
+ for(const target of [receipt,current]){
+  target.mode.binding_sha256=hash('different binding');
+  assert.throws(()=>parseLocalModeReport(report,'choose',context));
+  target.mode.binding_sha256=choice.binding_sha256;
+ }
+ const request={action:'begin-backup',...identity(tablet)};
+ assert.equal(parseLocalModeRequest(request),request);
+ assert.throws(()=>parseLocalModeRequest({...request,choice}));
+});
 test('one deliberate choice consumes its reference and returns only reduced receipt metadata',async()=>{
  const s=setup(),ready=await s.begin(),reference=ready.local_mode_choice.reference;
  assert.equal(ready.local_mode_choice.state,'ready');assert.equal(ready.local_mode_choice.current.kind,'unconfigured');
