@@ -26,8 +26,8 @@ async function isolate(context, origin) {
 }
 async function verifyUnsupportedDrive(page) {
   await readTabletFor(page, 'drive');
-  const tabletActions = page.getByRole('button', {name: /Connect this tablet|Check tablet’s Drive connection/});
-  await expect(tabletActions.and(page.locator('button:enabled'))).toHaveCount(0);
+  await expect(page.getByRole('button', {name: 'Connect this tablet…', exact: true})).toBeDisabled();
+  await expect(page.getByRole('button', {name: 'Check tablet’s Drive connection', exact: true})).toBeDisabled();
   await expect(page.getByRole('button', {name: /sign in to google|remove google access/i})).toHaveCount(0);
   await showPanel(page, 'restore');
   await expect(page.locator('#archive-task')).toHaveValue('restore');
