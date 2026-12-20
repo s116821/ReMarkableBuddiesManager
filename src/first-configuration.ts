@@ -137,12 +137,15 @@ export class FirstConfigurationController {
       : {busy: false});
   }
 
-  discard() {
+  discard({reviewOnly = false} = {}) {
+    // On navigation, retire only an idle Save action. Keep the observed state for storage setup.
+    if (reviewOnly && (this.active || !this.review)) return;
     if (this.active) void this.stop();
     this.generation++;
     const review = this.review;
     this.review = null;
-    this.update({status: 'none', reference: null, current: null});
+    this.update({status: reviewOnly ? 'invalidated' : 'none', reference: null,
+      current: reviewOnly ? this.state.current : null});
     if (!review) return;
     void this.call(review.invoke, {action: 'cancel', connection_id: review.target.connection_id,
       boot_id: review.target.boot_id, reference: review.reference, invocation: null}).catch(() => {});

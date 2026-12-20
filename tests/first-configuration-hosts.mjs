@@ -31,9 +31,16 @@ async function exercise(page, calls) {
   await review.click();
   await expect(save).toBeEnabled();
   assert.deepEqual(await calls(), ['check-existing-default', 'check-existing-default']);
+  await showPanel(page, 'tablet');
+  await showPanel(page, 'setup');
+  await expect(save).toHaveCount(0);
+  await expect(page.getByTestId('first-configuration-current')).toHaveText('No saved configuration is present.');
+  await expect(page.getByRole('button', {name: 'Review storage setup', exact: true})).toBeDisabled();
+  await review.click();
+  await expect(save).toBeEnabled();
   await save.click();
   await expect(page.getByTestId('first-configuration-status')).toHaveText('Default configuration created and verified.');
-  assert.deepEqual(await calls(), ['check-existing-default', 'check-existing-default', 'create-existing-default']);
+  assert.deepEqual(await calls(), ['check-existing-default', 'check-existing-default', 'check-existing-default', 'create-existing-default']);
   await expect(save).toHaveCount(0);
   await page.getByRole('button', {name: 'Open personalization', exact: true}).click();
   await expect(page.getByRole('heading', {name: 'Personalization', exact: true})).toBeVisible();

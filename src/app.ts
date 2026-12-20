@@ -160,6 +160,7 @@ export class App implements OnDestroy {
   private clearPrivateView() {
     // Leaving a private editor invalidates idle drafts, never an in-flight write.
     // Controller clearing retains original uncertain operations and their receipts.
+    if (this.isView('tablet', 'setup')) this.firstConfigurationController.discard({reviewOnly: true});
     if (this.isView('settings', 'model')) {
       if (!this.model().busy) this.modelController.clear();
       if (!this.fileCredential().busy) this.fileCredentialController.clear();
@@ -224,7 +225,7 @@ export class App implements OnDestroy {
   prepareResidentPackage(){this.serviceStopEpoch.update(x=>x+1);this.prepareServiceStopPeers();}
   prepareServiceStop(){this.residentPackageEpoch.update(x=>x+1);this.prepareServiceStopPeers();}
   private prepareServiceStopPeers() {
-    if (!this.firstConfiguration().busy) this.firstConfigurationController.discard();
+    this.firstConfigurationController.discard({reviewOnly: true});
     this.clearCloudBackups();
     this.storageInitializationController.clear();
     this.ownedV3Controller.clear();
