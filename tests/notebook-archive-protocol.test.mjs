@@ -22,7 +22,10 @@ test('closed notebook success/refusal schema, no legacy format widening',()=>{
   }
  }
  const ok=frame();for(const changed of [{report_version:2},{operation:'inspect'},{status:'busy'},{incomplete:true},{activation_performed:true},{extra:0},{data:null},{data:{inspection:summary,extra:0}}])assert.throws(()=>parseArchiveRaw(raw({...ok,...changed}),'inspect-notebook'));
- for(const changed of [{format:1},{format:2},{format:3},{format:5},{complete_media:false},{selected_scopes:1},{selection_receipts:1},{configuration_included:0},{manifests:-1},{objects:4097},{objects:1.5},{objects:true},{objects:1e30},{extra:0}])assert.throws(()=>archiveSummary({...summary,...changed}));
+ for(const format of [1,2,3,5,7,'6'])assert.throws(()=>archiveSummary({...summary,format}));
+ for(const format of [4,6]){
+  for(const changed of [{complete_media:false},{selected_scopes:1},{selection_receipts:1},{configuration_included:0},{manifests:-1},{objects:4097},{objects:1.5},{objects:true},{objects:1e30},{extra:0}])assert.throws(()=>archiveSummary({...summary,format,...changed}));
+ }
  for(const n of [0,4096])assert.doesNotThrow(()=>archiveSummary({...summary,manifests:n,objects:n}));
  assert.throws(()=>legacyRaw(raw(frame()),'inspect-notebook'));
 });
@@ -40,6 +43,8 @@ test('public path requests retain exact private scalars and closed action author
 test('closed public notebook summary is private and action-correlated',()=>{
  const value={contract_version:1,status:'observed',observation,notebook_archive:{state:'inspected',reference:'1'.repeat(64),invocation:request.invocation,summary,original_outcome:null,check_outcome:null,retained:[]}};
  assert.doesNotThrow(()=>parseArchiveResult(value,request,validateResult));
+ const current={...value,notebook_archive:{...value.notebook_archive,summary:{...summary,format:6}}};
+ assert.equal(parseArchiveResult(current,request,validateResult).notebook_archive.summary.format,6);
  for(const changed of [{summary:{...summary,format:2}},{summary:{...summary,path:'/private'}},{state:'partial-media'},{state:'exported'},{invocation:'0'.repeat(36)},{extra:0},{original_outcome:'unknown'}])assert.throws(()=>parseArchiveResult({...value,notebook_archive:{...value.notebook_archive,...changed}},request,validateResult));
  assert.throws(()=>parseArchiveResult({...value,path:'/private'},request,validateResult));
 });
