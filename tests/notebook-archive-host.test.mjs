@@ -25,10 +25,14 @@ test('policy preview performs no producer I/O; exact private path, once-only exp
   const f = fixture(), path = '/original\r\n ';
   const ready = await preview(f, path); assert.equal(ready.summary, null); assert.equal(f.calls.length, 0);
   const request = f.q('confirm-export', { reference: ready.reference });
+  f.next(report('export-notebook', { ...v.context.summary, format: 6 }));
   const result = (await f.host.request(request)).notebook_archive; assert.equal(result.state, 'exported');
+  assert.equal(result.summary.format, 6);
   assert.deepEqual(f.calls, [{ selector: 'export-notebook', body: { path } }]);
   assert.equal((await f.host.request(f.q('confirm-export', { reference: ready.reference }))).notebook_archive.state, 'unavailable');
+  f.next(report('inspect-notebook', { ...v.context.summary, format: 6 }));
   const check = (await f.host.request(f.q('check-export', { reference: ready.reference }))).notebook_archive;
+  assert.equal(check.summary.format, 6);
   assert.equal(check.state, 'archive-observed'); assert.equal(check.original_outcome, 'exported'); assert.deepEqual(f.calls[1], { selector: 'inspect-notebook', body: { path } });
   assert.equal(JSON.stringify(result).includes('original'), true); assert.equal(JSON.stringify(result).includes(path), false);
 });
@@ -36,6 +40,7 @@ test('lost export output remains unknown after valid custody check, no re-export
   const f = fixture(), r = await preview(f);
   f.next(() => { throw Error('lost acknowledgement'); });
   assert.equal((await f.host.request(f.q('confirm-export', { reference: r.reference }))).notebook_archive.original_outcome, 'unknown');
+  f.next(report('inspect-notebook', { ...v.context.summary, format: 6 }));
   const check = await f.host.request(f.q('check-export', { reference: r.reference }));
   assert.equal(check.notebook_archive.check_outcome, 'archive-observed'); assert.equal(check.notebook_archive.original_outcome, 'unknown');
   assert.equal(f.calls.filter(c => c.selector === 'export-notebook').length, 1);
@@ -47,14 +52,17 @@ test('known refusal and failed possibly published report remain distinct', async
     assert.equal(result.original_outcome, status === 'failed' ? 'unknown' : 'refused'); assert.equal(result.retained.length, 1);
   }
 });
-test('direct format4 inspection has no original rows, failed and malformed output never empty success', async () => {
-  const f = fixture(); f.next(report('inspect-notebook', { ...v.context.summary, format: 4, selected_scopes: 0, selection_receipts: 0, configuration_included: true }));
-  const r = (await f.host.request(f.q('inspect', { path: '/archives/feedback' }))).notebook_archive;
-  assert.equal(r.state, 'inspected'); assert.equal(r.summary.format, 4); assert.equal(r.retained.length, 0);
+test('direct notebook inspection preserves the format without creating export history', async () => {
+  const f = fixture();
+  for (const format of [4, 6]) {
+    f.next(report('inspect-notebook', { ...v.context.summary, format }));
+    const r = (await f.host.request(f.q('inspect', { path: '/archives/feedback' }))).notebook_archive;
+    assert.equal(r.state, 'inspected'); assert.equal(r.summary.format, format); assert.equal(r.retained.length, 0);
+  }
   f.next({ report_version: 999 }); assert.equal((await f.host.request(f.q('inspect', { path: '/archives/malformed' }))).notebook_archive.state, 'unavailable');
 });
 test('partial media refuses export and check; failed check does not prove rollback', async () => {
-  const f = fixture(), r = await preview(f); f.next(report('export-notebook', { ...v.context.summary, complete_media: false }));
+  const f = fixture(), r = await preview(f); f.next(report('export-notebook', { ...v.context.summary, format: 6, complete_media: false }));
   assert.equal((await f.host.request(f.q('confirm-export', { reference: r.reference }))).notebook_archive.state, 'unknown');
   f.next({ report_version: 1, operation: 'inspect-notebook', status: 'unsupported', incomplete: false, activation_performed: false, data: null });
   const checked = (await f.host.request(f.q('check-export', { reference: r.reference }))).notebook_archive;

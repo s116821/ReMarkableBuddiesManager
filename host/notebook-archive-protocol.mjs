@@ -8,7 +8,10 @@ const outcomes = ['not-dispatched', 'exported', 'refused', 'unknown'];
 const count = v => Number.isSafeInteger(v) && v >= 0 && v <= 4096;
 export function archivePath(v) { return typeof v === 'string' && v.isWellFormed() && v.startsWith('/') && v !== '/' && !v.includes('\0') && new TextEncoder().encode(v).length <= 4096; }
 export function archiveSummary(v) {
-  if (!exact(v, 'format manifests objects selected_scopes selection_receipts complete_media configuration_included') || v.format !== 4 || !['manifests', 'objects'].every(k => count(v[k])) || v.selected_scopes !== 0 || v.selection_receipts !== 0 || v.complete_media !== true || typeof v.configuration_included !== 'boolean') refuse();
+  if (!exact(v, 'format manifests objects selected_scopes selection_receipts complete_media configuration_included')
+    || ![4, 6].includes(v.format) || !count(v.manifests) || !count(v.objects)
+    || v.selected_scopes !== 0 || v.selection_receipts !== 0
+    || v.complete_media !== true || typeof v.configuration_included !== 'boolean') refuse();
   return { ...v };
 }
 export function parseArchiveRequest(v) {
