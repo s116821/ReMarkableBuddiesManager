@@ -90,7 +90,14 @@ try{
  assert.equal(await app.evaluate(async({ipcMain,BrowserWindow})=>{const h=ipcMain._invokeHandlers.get('manager:inspectOwnedV3'),c=BrowserWindow.getAllWindows()[0].webContents;let refused=0;for(const e of [{},{sender:c,senderFrame:{url:c.getURL()}}])try{await h(e,{});}catch{refused++;}return refused;}),2);
  await readTabletFor(page,'tablet');
  await disconnectFor(page,'storage');const request=(name,q)=>page.evaluate(({name,q})=>window.managerHost[name](q),{name,q});
- const control={hold:()=>app.evaluate(()=>{let resolve;const promise=new Promise(r=>{resolve=r;});globalThis.v3Harness.v3.gate={resolve,promise,entered:false};}),entered:()=>expect.poll(()=>app.evaluate(()=>globalThis.v3Harness.v3.gate?.entered)).toBe(true),snapshot:()=>app.evaluate(()=>({calls:globalThis.v3Harness.v3.calls,reads:globalThis.v3Harness.v3.reads,cancels:globalThis.v3Observer.generation})),release:()=>app.evaluate(()=>{const s=globalThis.v3Harness.v3,g=s.gate;s.gate=null;g.resolve();}),idle:()=>expect.poll(()=>app.evaluate(()=>globalThis.v3Harness.v3.active).toBe(0),mode:id=>app.evaluate((_e,raw)=>{globalThis.v3Harness.v3.raw=raw;},reports.get(id))};
+ const control={
+  hold:()=>app.evaluate(()=>{let resolve;const promise=new Promise(r=>{resolve=r;});globalThis.v3Harness.v3.gate={resolve,promise,entered:false};}),
+  entered:()=>expect.poll(()=>app.evaluate(()=>globalThis.v3Harness.v3.gate?.entered)).toBe(true),
+  snapshot:()=>app.evaluate(()=>({calls:globalThis.v3Harness.v3.calls,reads:globalThis.v3Harness.v3.reads,cancels:globalThis.v3Observer.generation})),
+  release:()=>app.evaluate(()=>{const s=globalThis.v3Harness.v3,g=s.gate;s.gate=null;g.resolve();}),
+  idle:()=>expect.poll(()=>app.evaluate(()=>globalThis.v3Harness.v3.active)).toBe(0),
+  mode:id=>app.evaluate((_e,raw)=>{globalThis.v3Harness.v3.raw=raw;},reports.get(id)),
+ };
  await matrix(request,control);await preserveUnknown(request);await app.evaluate(()=>{globalThis.v3Harness.v3.reads=0;});await page.reload();
  await ui(page,control,async width=>{
   const section=page.locator('section[aria-labelledby="owned-v3-title"]'),desiredHeight=Math.ceil(await section.evaluate(el=>el.getBoundingClientRect().height))+80;
