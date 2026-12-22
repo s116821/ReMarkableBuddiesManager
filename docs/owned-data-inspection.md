@@ -99,6 +99,8 @@ and observed zero stays zero. Complete requires all categories and known totals,
 no issues and full reference coverage. Other statuses do not establish an empty,
 healthy or recoverable Store. Current/retained formats do not prove running
 software, upgrade or restore compatibility. Counts preserve every decimal digit.
+The v3 view accepts current and retained formats 1, 2, 3, 4 and 6. Complete
+reports can include nonzero notebook subtotals when format 4 or 6 is observed.
 
 The host acquires shared maintenance ownership before dispatch or peer
 invalidation. Busy does not cancel another operation. A retained unconfirmed
