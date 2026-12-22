@@ -26,7 +26,7 @@ LEASE = LEASE_DIRECTORY + '/activation.json'
 SLOTS = dict(buddy_unit='/usr/lib/systemd/system/reader-buddy.service',
              recovery_profile='/home/root/.local/lib/remarkable-buddies/resident-recovery.json',
              native_profile='/home/root/.local/lib/remarkable-buddies/resident-profile.json',
-             adapter='/home/root/.local/lib/remarkable-buddies/libremarkable-resident.so',
+             adapter=None,
              helper_unit='/usr/lib/systemd/system/reader-buddy-stock-recovery.service',
              stock_executable='/usr/bin/xochitl', stock_unit='/usr/lib/systemd/system/xochitl.service',
              stock_dropin='/usr/lib/systemd/system/xochitl.service.d/xochitl-service-override.conf',
@@ -641,7 +641,7 @@ class Sampler:
         if self.stat(LEASE_DIRECTORY)!=directory or self.parents(LEASE_DIRECTORY)!=parents:refuse()
         return 'occupied',base64.b64encode(data).decode('ascii')
 
-    def group(self,record_base64,process):
+    def group(self,record_base64,process,mount):
         def pairs(items):
             value={}
             for key,item in items:
@@ -649,7 +649,7 @@ class Sampler:
                 value[key]=item
             return value
         record=json.loads(base64.b64decode(record_base64).decode('utf8'),object_pairs_hook=pairs)
-        g=record['group'];c=g['context'];mount='/sys/fs/cgroup/unified'
+        g=record['group'];c=g['context']
         if type(record['version']) is not int or record['version']!=3 or g['unit']!=BUDDY or g['mount_path']!=mount or str(g['parent']['pid'])!=process['pid'] or str(g['parent']['start_ticks'])!=process['start_ticks']:refuse()
         if self.text('/proc/sys/kernel/random/boot_id',64).decode('ascii').strip()!=c['boot']:refuse()
         def identity(path,expected,follow=False):
@@ -676,7 +676,7 @@ class Sampler:
         if self.parents(group)!=parents:refuse()
         # These sampled comparisons do not transfer the native owner's open FDs.
 
-    def companion(self,record_base64):
+    def companion(self,record_base64,mount):
         def pairs(items):
             value={}
             for key,item in items:
@@ -687,7 +687,7 @@ class Sampler:
         text=lease['companion']
         if not isinstance(text,str) or len(text.encode())>65536:refuse()
         original=json.loads(text,object_pairs_hook=pairs);g=original['group']
-        if type(original['version']) is not int or original['version']!=1 or g['unit']!=COMPANION or g['mount_path']!='/sys/fs/cgroup/unified' or g['context']!=lease['group']['context'] or g['group']==lease['group']['group']:refuse()
+        if type(original['version']) is not int or original['version']!=1 or g['unit']!=COMPANION or g['mount_path']!=mount or g['context']!=lease['group']['context'] or g['group']==lease['group']['group']:refuse()
         snapshot=original['snapshot']
         if not isinstance(snapshot,str) or len(snapshot.encode())>16384:refuse()
         fields={}
@@ -697,7 +697,7 @@ class Sampler:
             fields[key]=value
         if set(fields)!=set(CATALOG['state']+CATALOG['policy']) or fields['Id']!=COMPANION or fields['WatchdogUSec']!='0':refuse()
         first=self.service(COMPANION)
-        mount='/sys/fs/cgroup/unified';path=mount+'/system.slice/'+COMPANION
+        path=mount+'/system.slice/'+COMPANION
         parents=self.parents(path);before=self.stat(path,missing=True)
         if before is None:
             if self.stat(path,missing=True) is not None:refuse()
@@ -750,13 +750,6 @@ class Sampler:
             r['artifacts']['buddy_unit'],_=self._file_from_opening(unit,unit_opening)
             r['process']=self._ordinary_process(r['buddy'],executable,app,ordinary_opening)
             r['artifacts']['buddy_executable']=dict(ordinary_opening[0][0],sha256=r['process']['sha256'])
-        else:
-            for key in slots:
-                cap=134217728 if key in ('buddy_executable','stock_executable','adapter','companion_executable') else 32768
-                evidence,content=self.file(slots[key],cap,contents=key=='recovery_profile')
-                r['artifacts'][key]=evidence
-                if key=='recovery_profile':r['recovery_profile_base64']=base64.b64encode(content).decode('ascii')
-            r['process']=process()
         platform_reads=(
             (self._text_script('/etc/os-release',16384),16384),
             (self._text_script('/proc/sys/kernel/osrelease',256),256))
@@ -776,13 +769,23 @@ class Sampler:
             parents=self._validate_parents(lease_paths,self._stat_rows(lease_rows[0],len(lease_paths)))
             r['lease_observation'],r['lease_base64']=self._lease_from_opening(parents)
         else:
+            # Only the host-owned row selects paths, never a protected record's mount or adapter.
+            resident=VENDOR['resident_profiles'].get(firmware)
+            if resident is None or kernel!=resident['kernel']:refuse()
+            slots['adapter']=resident['adapter_path']
+            for key,path in slots.items():
+                cap=134217728 if key in ('buddy_executable','stock_executable','adapter','companion_executable') else 32768
+                evidence,content=self.file(path,cap,contents=key=='recovery_profile')
+                r['artifacts'][key]=evidence
+                if key=='recovery_profile':r['recovery_profile_base64']=base64.b64encode(content).decode('ascii')
+            r['process']=process()
             r['lease_observation'],r['lease_base64']=self.lease()
-        if profile=='resident-installed':
             if r['lease_observation']!='occupied' or r['lease_base64'] is None:refuse()
-            self.group(r['lease_base64'],r['process'])
+            mount=resident['mount']
+            self.group(r['lease_base64'],r['process'],mount)
             if process()!=r['process']:refuse()
             r['helper']=self.service(HELPER);r['stock']=self.service(STOCK)
-            r['companion'],r['companion_group']=self.companion(r['lease_base64'])
+            r['companion'],r['companion_group']=self.companion(r['lease_base64'],mount)
             r['vendor_policy']={name:self.vendor_policy(unit) for name,unit in [('stock',STOCK),('companion',COMPANION)]}
         if self.service(BUDDY)!=r['buddy']:refuse()
         closing_process=(self._ordinary_process(r['buddy'],executable,app,ordinary_opening,

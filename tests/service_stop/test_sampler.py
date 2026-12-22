@@ -15,10 +15,30 @@ import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
-sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'host'))
+ROOT=Path(__file__).resolve().parents[2]
+sys.path.insert(0,str(ROOT/'host'))
 import service_stop_sampler as s
 import service_stop_transport as t
-VECTORS=json.loads((Path(__file__).resolve().parents[1]/'fixtures/service-stop-profile-vectors.json').read_text())
+
+
+def load_profile_vectors():
+ fixture=json.dumps((ROOT/'tests/fixtures/service-stop-profiles.mjs').as_uri())
+ private=json.dumps((ROOT/'host/service-stop-private.mjs').as_uri())
+ script=f"""
+import {{stopProfileFixture}} from {fixture};
+import {{serviceStopSampleDigest}} from {private};
+const inputs=[['ordinary-manual','3.28.0.172'],['resident-installed','3.28.0.172'],['resident-installed','3.29.2.1']];
+const vectors=inputs.map(([profile,firmware])=>{{
+ const vector=stopProfileFixture(profile,firmware);
+ return {{...vector,sample_sha256:serviceStopSampleDigest(vector.observation,profile,vector.raw)}};
+}});
+console.log(JSON.stringify(vectors));
+"""
+ result=subprocess.run(['node','--input-type=module','-'],input=script,capture_output=True,text=True,timeout=10,check=True)
+ return json.loads(result.stdout)
+
+
+VECTORS=load_profile_vectors()
 
 
 def logical_commands(command):
@@ -31,9 +51,15 @@ def logical_commands(command):
 
 
 class Files:
- def __init__(self,profile='ordinary-manual'):
-  self.vector=copy.deepcopy(next(v for v in VECTORS if v['tuple']['profile']==profile));self.raw=self.vector['raw'];self.profile=profile;self.commands=[];self.change=None;self.permission=False;self.extra_argv=False;self.bad_parent=False;self.namespace_drift=False;self.slotpaths=dict(s.SLOTS,buddy_executable=s.APPS[profile]);self.by_path={v:k for k,v in self.slotpaths.items()};self.contents={}
+ def __init__(self,profile='ordinary-manual',*,firmware='3.28.0.172'):
+  self.vector=copy.deepcopy(next(v for v in VECTORS if v['tuple']['profile']==profile and v['raw']['platform']['firmware']==firmware))
+  self.raw=self.vector['raw'];self.profile=profile;self.commands=[];self.change=None;self.permission=False;self.extra_argv=False;self.bad_parent=False;self.namespace_drift=False;self.slotpaths=dict(s.SLOTS,buddy_executable=s.APPS[profile]);self.contents={}
+  self.firmware=self.raw['platform']['firmware'];self.kernel=self.raw['platform']['kernel'];self.companion_path=None
   if profile=='ordinary-manual':self.slotpaths['buddy_unit']='/etc/systemd/system/'+s.BUDDY
+  else:
+   layout=s.VENDOR['resident_profiles'][firmware]
+   self.mount=layout['mount'];self.companion_path=self.mount+'/system.slice/'+s.COMPANION
+   self.slotpaths['adapter']=layout['adapter_path']
   self.by_path={v:k for k,v in self.slotpaths.items()};self.legacy_directory=False;self.legacy_profile=False;self.shadow=False;self.companion_state='original-absent';self.companion_replaced=False;self.companion_permission=False
   for field,path in [('recovery_profile_base64',s.SLOTS['recovery_profile']),('lease_base64',s.LEASE)]:
    if self.raw[field]:self.contents[path]=base64.b64decode(self.raw[field])
@@ -48,7 +74,7 @@ class Files:
   if self.change and path==s.APPS[self.profile]:inode=self.change()
   device,uid=1,0
   if self.profile=='resident-installed':
-   g=json.loads(self.contents[s.LEASE])['group'];c=g['context'];mount='/sys/fs/cgroup/unified'
+   g=json.loads(self.contents[s.LEASE])['group'];c=g['context'];mount=self.mount
    cg=json.loads(json.loads(self.contents[s.LEASE])['companion'])['group']
    identities={mount:c['mount'],mount+'/system.slice':c['slice'],mount+'/system.slice/'+s.BUDDY:g['group'],mount+'/system.slice/'+s.COMPANION:cg['group'],'/proc/20/ns/mnt':c['mount_namespace'],'/proc/self/ns/mnt':c['mount_namespace'],'/proc/20/ns/cgroup':c['cgroup_namespace'],'/proc/self/ns/cgroup':c['cgroup_namespace']}
    if path in identities:
@@ -110,9 +136,9 @@ class Files:
    return 0,b''.join(chunks),b''
   if 'stat' in parts:
    legacy='/home/root/.local/lib/reader-buddy'
-   absent=self.profile=='resident-installed' and ((path==legacy and not self.legacy_directory) or (path==legacy+'/resident-recovery.json' and not self.legacy_profile) or (path in ['/etc/systemd/system/'+s.BUDDY,'/etc/systemd/system/'+s.HELPER] and not self.shadow) or (path=='/sys/fs/cgroup/unified/system.slice/'+s.COMPANION and self.companion_state=='original-absent'))
-   if absent or self.companion_permission and path=='/sys/fs/cgroup/unified/system.slice/'+s.COMPANION:
-    message='Permission denied' if self.companion_permission and path=='/sys/fs/cgroup/unified/system.slice/'+s.COMPANION else 'No such file or directory'
+   absent=self.profile=='resident-installed' and ((path==legacy and not self.legacy_directory) or (path==legacy+'/resident-recovery.json' and not self.legacy_profile) or (path in ['/etc/systemd/system/'+s.BUDDY,'/etc/systemd/system/'+s.HELPER] and not self.shadow) or (path==self.companion_path and self.companion_state=='original-absent'))
+   if absent or self.companion_permission and path==self.companion_path:
+    message='Permission denied' if self.companion_permission and path==self.companion_path else 'No such file or directory'
     return 1,b'',f"stat: cannot statx '{path}': {message}\n".encode()
    if path==s.LEASE_DIRECTORY and self.profile=='ordinary-manual':
     message='Permission denied' if self.permission else 'No such file or directory'
@@ -131,8 +157,8 @@ class Files:
    elif path=='/proc/sys/kernel/random/boot_id':out=(self.vector['observation']['boot_id']+'\n').encode()
    elif path=='/proc/self/mountinfo':out=(json.loads(self.contents[s.LEASE])['group']['context']['mount_record']+'\n').encode()
    elif path.endswith('/cgroup.events'):out=b'populated 0\nfrozen 0\n' if s.COMPANION in path and self.companion_state=='empty-original' else b'populated 1\nfrozen 0\n'
-   elif path=='/etc/os-release':out=b'IMG_VERSION="3.28.0.172"\n'
-   elif path=='/proc/sys/kernel/osrelease':out=b'5.4.70-v1.6.3-rm11x\n'
+   elif path=='/etc/os-release':out=f'IMG_VERSION="{self.firmware}"\n'.encode()
+   elif path=='/proc/sys/kernel/osrelease':out=f'{self.kernel}\n'.encode()
    else:out=self.contents[path]
    return 0,out[:int(next(x[6:] for x in parts if x.startswith('count=')))],b''
   raise AssertionError('unexpected fixed command')
@@ -456,18 +482,18 @@ class SamplerTests(unittest.TestCase):
      with self.assertRaises(ValueError):sampler.stat(path,missing=True)
      self.assertEqual(run.call_count,1)
  def test_collected_private_dto_and_candidate_semantics_cross_the_actual_node_boundary(self):
-  root=Path(__file__).resolve().parents[2]
-  imports=json.dumps((root/'host/service-stop-profiles.mjs').as_uri());private=json.dumps((root/'host/service-stop-private.mjs').as_uri())
-  script="import {matchesCandidateStopProfile} from "+imports+";import {parseServiceStopRaw,serviceStopSampleDigest,admitServiceStopProfile} from "+private+";let s='';for await(const c of process.stdin)s+=c;const v=JSON.parse(s);parseServiceStopRaw(v.raw,'review');if(matchesCandidateStopProfile(v.observation,v.raw,v.tuple)!==v.expectedMatch||serviceStopSampleDigest(v.observation,v.tuple.profile,v.raw)!==v.digest||admitServiceStopProfile(v.observation,v.raw)!==null)process.exit(1);"
+  imports=json.dumps((ROOT/'host/service-stop-profiles.mjs').as_uri());private=json.dumps((ROOT/'host/service-stop-private.mjs').as_uri())
+  script="import {matchesCandidateStopProfile} from "+imports+";import {parseServiceStopRaw,serviceStopSampleDigest,admitServiceStopProfile} from "+private+";let s='';for await(const c of process.stdin)s+=c;for(const v of JSON.parse(s)){parseServiceStopRaw(v.raw,'review');if(matchesCandidateStopProfile(v.observation,v.raw,v.tuple)!==v.expectedMatch||serviceStopSampleDigest(v.observation,v.tuple.profile,v.raw)!==v.digest||admitServiceStopProfile(v.observation,v.raw)!==null)process.exit(1);}"
   unexpected=Files()
   unexpected.raw['artifacts']['buddy_executable']['sha256']='f'*64
-  for f in (Files(),Files('resident-installed'),AliasFiles(),unexpected):
+  samples=[]
+  for f in (Files(),Files('resident-installed'),Files('resident-installed',firmware='3.29.2.1'),AliasFiles(),unexpected):
    profile=f.profile
    if isinstance(f,AliasFiles):f.vector['tuple']['ordinary_alias_target']=f.target
    raw,digest=f.sampler().bracket(profile,f.vector['observation'],t.empty_raw)
-   body=dict(raw=raw,digest=digest,observation=f.vector['observation'],tuple=f.vector['tuple'],expectedMatch=f is not unexpected)
-   r=subprocess.run(['node','--input-type=module','-e',script],input=json.dumps(body),capture_output=True,text=True,timeout=10)
-   self.assertEqual(r.returncode,0,r.stderr)
+   samples.append(dict(raw=raw,digest=digest,observation=f.vector['observation'],tuple=f.vector['tuple'],expectedMatch=f is not unexpected))
+  r=subprocess.run(['node','--input-type=module','-e',script],input=json.dumps(samples),capture_output=True,text=True,timeout=10)
+  self.assertEqual(r.returncode,0,r.stderr)
  def test_alias_sampler_binds_literal_target_process_and_both_parent_brackets(self):
   f=AliasFiles();raw,digest=f.sampler().bracket(f.profile,f.vector['observation'],t.empty_raw)
   self.assertEqual(raw['ordinary_alias']['literal'],f.target)
@@ -671,9 +697,10 @@ class SamplerTests(unittest.TestCase):
   self.assertEqual(r.returncode,0);value=json.loads(r.stdout);self.assertEqual(value['status'],'unconfigured');self.assertEqual(value['service_stop_raw']['command'],'not-submitted');self.assertEqual(r.stderr,'')
  def test_cross_language_canonical_digest(self):
   for v in VECTORS:self.assertEqual(s.canonical_digest(v['observation'],v['tuple']['profile'],v['raw']),v['sample_sha256'])
- def test_both_fixed_path_captures_and_stable_bracket(self):
-  for profile in s.APPS:
-   f=Files(profile);raw,digest=f.sampler().bracket(profile,f.vector['observation'],t.empty_raw)
+ def test_fixed_path_captures_and_stable_bracket(self):
+  resident_command_count=None
+  for profile,firmware in (('ordinary-manual','3.28.0.172'),('resident-installed','3.28.0.172'),('resident-installed','3.29.2.1')):
+   f=Files(profile,firmware=firmware);raw,digest=f.sampler().bracket(profile,f.vector['observation'],t.empty_raw)
    self.assertEqual(raw['process']['argv'],[s.APPS[profile]]);self.assertEqual(raw['configuration'],dict(read='not-read',effective_mode='unverified'));self.assertEqual(len(digest),64)
    self.assertEqual(raw['lease_observation'],'occupied' if profile=='resident-installed' else 'absent-final-component')
    self.assertFalse(any('/environment' in c or '/config.json' in c or t.STOP_COMMAND in c for c in f.commands))
@@ -684,6 +711,16 @@ class SamplerTests(unittest.TestCase):
      self.assertEqual(logical_commands(f.commands[i]),[f.commands[i]])
      self.assertIn('if=/proc/20/stat',f.commands[i-1])
      self.assertIn('readlink -- /proc/20/exe',f.commands[i+1])
+    if firmware=='3.28.0.172':
+     resident_command_count=len(f.commands)
+    else:
+     self.assertEqual(len(f.commands),resident_command_count)
+     self.assertEqual(raw['platform'],dict(firmware='3.29.2.1',kernel='5.4.70-v1.6.4-rm11x'))
+     for path in ('/qt-plugins/generic/libbuddyeditor.so',
+                  '/sys/fs/cgroup/system.slice/'+s.BUDDY,
+                  '/sys/fs/cgroup/system.slice/'+s.COMPANION):
+      self.assertTrue(any(path in command for command in f.commands))
+     self.assertFalse(any('/sys/fs/cgroup/unified' in command or '/libremarkable-resident.so' in command for command in f.commands))
  def test_permission_error_is_never_absence_and_unsafe_parent_refuses(self):
   f=Files();f.permission=True
   with self.assertRaises(ValueError):f.sampler().lease()
@@ -697,6 +734,23 @@ class SamplerTests(unittest.TestCase):
  def test_live_namespace_drift_refuses_existing_resident_record(self):
   f=Files('resident-installed');f.namespace_drift=True
   with self.assertRaises(ValueError):f.sampler().capture(f.profile,t.empty_raw)
+ def test_mixed_resident_platform_and_group_mounts_refuse(self):
+  old=s.VENDOR['resident_profiles']['3.28.0.172']
+  for mismatch in ('firmware','kernel','buddy','companion'):
+   f=Files('resident-installed',firmware='3.29.2.1')
+   lease=json.loads(f.contents[s.LEASE])
+   if mismatch=='firmware':f.firmware='3.30.0.0'
+   elif mismatch=='kernel':f.kernel=old['kernel']
+   elif mismatch=='buddy':lease['group']['mount_path']=old['mount']
+   else:
+    companion=json.loads(lease['companion']);companion['group']['mount_path']=old['mount']
+    lease['companion']=json.dumps(companion)
+   f.contents[s.LEASE]=json.dumps(lease).encode()
+   with self.subTest(mismatch=mismatch), self.assertRaises(ValueError):
+    f.sampler().capture(f.profile,t.empty_raw)
+   self.assertFalse(any(old['mount'] in command or old['adapter_path'] in command for command in f.commands))
+   if mismatch in ('firmware','kernel'):
+    self.assertFalse(any('/qt-plugins/generic/libbuddyeditor.so' in command for command in f.commands))
  def test_package_conflicts_allow_only_the_two_protected_missing_components(self):
   for directory in (False,True):
    f=Files('resident-installed');f.legacy_directory=directory;f.sampler().capture(f.profile,t.empty_raw)

@@ -20,6 +20,34 @@ test('delivered package shape is complete, private, and never enables production
  const resource=JSON.parse(readFileSync(new URL('../host/service-stop-vendor-policy.json',import.meta.url)));assert.equal(resource.keys.length,27);for(const k of ['stock','companion'])assert.deepEqual(Object.keys(resource[k]).sort(),resource.keys.toSorted());
 });
 
+test('Qt Stop uses the matching firmware layout and refuses mixed observations',()=>{
+ const qt=()=>stopProfileFixture('resident-installed','3.29.2.1');
+ const good=qt(),old=fixture();
+ assert.equal(parseServiceStopRaw(good.raw,'review'),good.raw);
+ assert.equal(match(good),true);
+ assert.equal(admitServiceStopProfile(good.observation,good.raw),null);
+ const oldLease=read(old,'lease_base64'),qtLease=read(good,'lease_base64');
+ assert.equal(qtLease.group.mount_path,'/sys/fs/cgroup');
+ assert.equal(parseCompanionBaseline(qtLease.companion).group.mount_path,'/sys/fs/cgroup');
+ const refuse=[
+  f=>{f.raw.platform.kernel=old.raw.platform.kernel;f.tuple.platform.kernel=old.tuple.platform.kernel;},
+  f=>{f.raw.recovery_profile_base64=old.raw.recovery_profile_base64;},
+  f=>lease(f,l=>{l.group=oldLease.group;l.companion=oldLease.companion;}),
+  f=>lease(f,l=>{l.companion=oldLease.companion;}),
+  f=>lease(f,l=>{l.group.mount_path='/tmp/cgroup';l.group.context.mount_record=l.group.context.mount_record.replace('/sys/fs/cgroup','/tmp/cgroup');}),
+ ];
+ for(const mix of refuse){
+  const f=qt();mix(f);
+  assert.throws(()=>parseServiceStopRaw(f.raw,'review'));
+  assert.equal(match(f),false);
+ }
+ for(const slot of ['native_profile','adapter','stock_executable','companion_executable']){
+  const f=stopProfileFixture('resident-installed','3.29.2.1',{[slot]:old.raw.artifacts[slot].sha256});
+  assert.equal(parseServiceStopRaw(f.raw,'review'),f.raw);
+  assert.equal(match(f),false,slot);
+ }
+});
+
 test('legacy records, alias paths and mixed installed shapes refuse without fallback',()=>{
  for(const mutate of [f=>{const p=read(f,'recovery_profile_base64');p.version=1;delete p.companion;delete p.source_mode;write(f,'recovery_profile_base64',p);},f=>lease(f,l=>l.version=2),f=>lease(f,l=>delete l.companion),f=>f.raw.buddy.policy.FragmentPath='/etc/systemd/system/reader-buddy.service',f=>{f.raw.process.executable='/home/root/.local/lib/reader-buddy/reader-buddy';f.raw.process.argv=[f.raw.process.executable];}]){const f=fixture();mutate(f);assert.equal(match(f),false);}
  for(const key of ['companion','source_mode','development_output']){const f=fixture(),p=read(f,'recovery_profile_base64');if(key==='development_output')p[key]=null;else delete p[key];write(f,'recovery_profile_base64',p);assert.throws(()=>parseServiceStopRaw(f.raw,'review'));}
