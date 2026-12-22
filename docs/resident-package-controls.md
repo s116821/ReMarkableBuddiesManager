@@ -8,6 +8,14 @@ Confirm only the reviewed change. These controls currently report unavailable:
 production package bindings and the separate Stop admission registries remain empty.
 Source fixtures do not qualify a tablet, native recovery or signed installation.
 
+Private inspection selects a complete RM2 layout from the
+[host firmware table](../host/service-stop-vendor-policy.json). Firmware
+3.28.0.172 uses the original adapter and 3.29.2.1 uses the Qt editor plugin.
+Both the editor and sync service must match the selected firmware. Replacement
+keeps that firmware. After removal, the original stock editor digest identifies
+which package files must be absent and which vendor processes must be running.
+Unknown versions and mixed observations leave the operation unverified.
+
 If a submitted operation loses its result, use **Check original package operation**.
 Checking never sends a service or package command. A verified intermediate step is
 unfinished work: choose **Review remaining step**, then explicitly confirm that

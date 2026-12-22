@@ -8,9 +8,9 @@ import time
 
 from resident_package_disable import STARTUP_LINK, disable_path, observe_disabled, retained_stock
 from resident_package_recovery import (
-    ACTIVE_LEASE, BUDDY, HELPER, OWNER_PATHS, RUNTIME, STOCK, STOCK_EXE, SYNC,
-    SYNC_EXE, SYNC_SHA256, VELLUM_APK, VELLUM_APK_SHA256, VELLUM_DB, VELLUM_OFFLINE,
-    PackageRecovery, json_record, require, sha256,
+    ACTIVE_LEASE, BUDDY, HELPER, LIB, RESIDENT_PROFILES, RUNTIME, STOCK, STOCK_EXE, SYNC,
+    SYNC_EXE, VELLUM_APK, VELLUM_APK_SHA256, VELLUM_DB, VELLUM_OFFLINE,
+    PackageRecovery, json_record, owner_paths, require, sha256,
 )
 from resident_package_transition import (
     INTENT_MAX_BYTES, RecoveryPending, intent_path, load_intent, on_wire, write_private_record,
@@ -24,11 +24,14 @@ ADVISORY = [
     b"NOTE: Consider running apk upgrade with --prune and/or --available.",
     b"The following packages are no longer available from a repository:",
 ]
-RELEASED_FILES = (*OWNER_PATHS,
-                  "/home/root/.local/lib/remarkable-buddies/OpenSDK-LICENSE",
-                  "/home/root/.local/lib/remarkable-buddies/Dobby-LICENSE",
-                  "/usr/share/remarkable-buddies/LICENSE",
-                  "/usr/share/remarkable-buddies/build.json")
+
+
+def released_files(layout):
+    paths = (*owner_paths(layout), f"{LIB}/OpenSDK-LICENSE",
+             "/usr/share/remarkable-buddies/LICENSE", "/usr/share/remarkable-buddies/build.json")
+    return (*paths, f"{LIB}/Dobby-LICENSE") if layout == RESIDENT_PROFILES["3.28.0.172"] else paths
+
+
 # Keep a writer open inside apk so losing the feeder cannot turn into approval
 # via EOF. PID 1 bounds the entire group, including a feeder killed before reply.
 FEEDER = r"""
@@ -152,7 +155,7 @@ def removed(recovery, expected, plan, stock):
     require(recovery.boot() == expected.boot_id)
     archived = f"{RUNTIME}/recovered-{expected.activation_id}.json"
     require(sha256(recovery.protected(archived, private=True)) == expected.lease_sha256)
-    paths = (*RELEASED_FILES, ACTIVE_LEASE, STARTUP_LINK, "/etc/systemd/system/reader-buddy.service")
+    paths = (*released_files(expected.layout), ACTIVE_LEASE, STARTUP_LINK, "/etc/systemd/system/reader-buddy.service")
     recovery.read(" && ".join(f"test ! -e {path} && test ! -L {path}" for path in paths), 32)
     database = f'test ! -L {VELLUM_DB} && test -f {VELLUM_DB} && sha256sum {VELLUM_DB}'
     checksum = recovery.read(database, 256)
@@ -164,7 +167,7 @@ def removed(recovery, expected, plan, stock):
     require((code, out, err) == (1, b"", b""))
     require(recovery.vendor_process(recovery.service(STOCK), STOCK_EXE, expected.stock_sha256,
                                     expected.buddy_start_micros) == stock["reader_invocation"]
-            and recovery.vendor_process(recovery.service(SYNC), SYNC_EXE, SYNC_SHA256,
+            and recovery.vendor_process(recovery.service(SYNC), SYNC_EXE, expected.layout["companion_executable_sha256"],
                                         expected.buddy_start_micros) == stock["sync_invocation"]
             and recovery.read(database, 256) == checksum and recovery.boot() == expected.boot_id)
     return {"removed": plan["ownership"]["package"], "database_sha256": checksum[:64].decode("ascii")}

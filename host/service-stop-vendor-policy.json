@@ -1,6 +1,28 @@
 {
   "kind": "proposed fixed source policy; not a qualified production tuple",
-  "source": "91dcc601154507790254946f8f0f811204a0fd43:src/workflow/resident_supervisor/service/vendor.rs",
+  "source": "e273a9cd13fb186edf4069ee174614daffa578e5:src/workflow/resident_supervisor/service/vendor.rs",
+  "resident_profiles": {
+    "3.28.0.172": {
+      "kernel": "5.4.70-v1.6.3-rm11x",
+      "companion": "rm2-3.28.0.172-v1",
+      "mount": "/sys/fs/cgroup/unified",
+      "adapter_path": "/home/root/.local/lib/remarkable-buddies/libremarkable-resident.so",
+      "native_profile_sha256": "f49f297717cc09cf21fad47e52d47a4faad0c84f4fed4f98ca69ddb41b96b146",
+      "adapter_sha256": "8fc60498eb404f5a833d4b4ec4c99b76080f146012c76eb1ea7cb55d44b2b62c",
+      "stock_executable_sha256": "071d85beef3ef2d4cc0e11002140b27b82a2cc04a2ed740a5669f591069b77df",
+      "companion_executable_sha256": "1caf6493cce2132af89a9377679c19005bef1c5b0e658f704f95b4fdbd07138c"
+    },
+    "3.29.2.1": {
+      "kernel": "5.4.70-v1.6.4-rm11x",
+      "companion": "rm2-3.29.2.1-qt-editor-v1",
+      "mount": "/sys/fs/cgroup",
+      "adapter_path": "/home/root/.local/lib/remarkable-buddies/qt-plugins/generic/libbuddyeditor.so",
+      "native_profile_sha256": "fef5d199ab50bc1f03e088357f4f4b27dad7ddd7fb2fa39719dffc9699187d50",
+      "adapter_sha256": "03030e51f13e2aa572c0d82d25e996e4d3a5634f32f3fccc162e6041c08a2dc2",
+      "stock_executable_sha256": "dec257e07b443685a612a058119a88ede6dcba5365b81e265180785851ada6cc",
+      "companion_executable_sha256": "9a21998b536a979ca0a9a8060bfc6e63c4999a7a61889f462bb9f1449bc27d3d"
+    }
+  },
   "keys": [
     "NeedDaemonReload", "Type", "Restart", "TimeoutStartUSec", "TimeoutStopUSec",
     "UMask", "WorkingDirectory", "User", "Group", "KillMode", "KillSignal",

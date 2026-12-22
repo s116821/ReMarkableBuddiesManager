@@ -6,7 +6,7 @@ import json
 import re
 import shlex
 
-from service_stop_sampler import Sampler
+from service_stop_sampler import Sampler, VENDOR
 
 
 LIB = "/home/root/.local/lib/remarkable-buddies"
@@ -22,7 +22,7 @@ SYNC = "rm-sync.service"
 UNITS = (BUDDY, HELPER, STOCK, SYNC)
 STOCK_EXE = "/usr/bin/xochitl"
 SYNC_EXE = "/usr/bin/rm-sync"
-SYNC_SHA256 = "1caf6493cce2132af89a9377679c19005bef1c5b0e658f704f95b4fdbd07138c"
+RESIDENT_PROFILES = VENDOR["resident_profiles"]
 BOOT = "/proc/sys/kernel/random/boot_id"
 UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 INVOCATION = re.compile(r"[0-9a-f]{32}")
@@ -45,14 +45,20 @@ VELLUM_OFFLINE = (
     "--no-network --no-cache --no-logfile"
 )
 PACKAGE_VERSION = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)-r(?:0|[1-9][0-9]*)")
-PACKAGE_FILES = (
-    (APP, "app_sha256", "755", 128 * 1024 * 1024),
-    (f"{LIB}/libremarkable-resident.so", "adapter_sha256", "644", 32 * 1024 * 1024),
-    (f"{LIB}/resident-profile.json", "native_profile_sha256", "644", 32768),
-    (f"{UNIT_DIR}/{BUDDY}", "buddy_unit_sha256", "644", 32768),
-    (f"{UNIT_DIR}/{HELPER}", "helper_unit_sha256", "644", 32768),
-)
-OWNER_PATHS = (PROFILE, *(path for path, *_ in PACKAGE_FILES))
+
+
+def package_inventory(layout):
+    return (
+        (APP, "app_sha256", "755", 128 * 1024 * 1024),
+        (layout["adapter_path"], "adapter_sha256", "644", 32 * 1024 * 1024),
+        (f"{LIB}/resident-profile.json", "native_profile_sha256", "644", 32768),
+        (f"{UNIT_DIR}/{BUDDY}", "buddy_unit_sha256", "644", 32768),
+        (f"{UNIT_DIR}/{HELPER}", "helper_unit_sha256", "644", 32768),
+    )
+
+
+def owner_paths(layout):
+    return (PROFILE, *(path for path, *_ in package_inventory(layout)))
 
 
 def require(value):
@@ -87,6 +93,19 @@ def digest_field(value):
     return bytes(value).hex()
 
 
+def resident_layout(profile):
+    """Select only host-owned paths and pins, never values supplied by the tablet."""
+    firmware = profile.get("firmware")
+    require(isinstance(firmware, str) and firmware in RESIDENT_PROFILES)
+    layout = RESIDENT_PROFILES[firmware]
+    require(type(profile.get("version")) is int and profile["version"] == 6
+            and profile.get("source_mode") == "resident-installed-output-v1"
+            and profile.get("kernel") == layout["kernel"] and profile.get("companion") == layout["companion"])
+    for key in ("stock_executable_sha256", "native_profile_sha256", "adapter_sha256"):
+        require(digest_field(profile.get(key)) == layout[key])
+    return layout
+
+
 def positive(value):
     require(isinstance(value, str) and POSITIVE.fullmatch(value))
     return int(value)
@@ -107,10 +126,18 @@ class Activation:
     buddy_start_micros: int
     stock_sha256: str
 
+    @property
+    def layout(self):
+        # This identity survives removal of the installed profile and the app.
+        rows = [row for row in RESIDENT_PROFILES.values() if row["stock_executable_sha256"] == self.stock_sha256]
+        require(len(rows) == 1)
+        return rows[0]
+
 
 class PackageRecovery:
     def __init__(self, transport, deadline):
         self.sampler = Sampler(transport, deadline)
+        self._layout = None
 
     def read(self, script, cap=32768):
         code, out, err = self.sampler.command(script, cap)
@@ -167,11 +194,15 @@ class PackageRecovery:
         require(len(data) == int(length) and self.read(command, 192) == before)
         return data
 
+    def bind_layout(self, profile):
+        layout = resident_layout(profile)
+        require(self._layout is None or self._layout == layout)
+        self._layout = layout
+        return layout
+
     def package_files(self, profile):
-        require(profile["version"] == 6 and profile["firmware"] == "3.28.0.172"
-                and profile["companion"] == "rm2-3.28.0.172-v1"
-                and profile["source_mode"] == "resident-installed-output-v1")
-        for path, field, mode, limit in PACKAGE_FILES:
+        layout = self.bind_layout(profile)
+        for path, field, mode, limit in package_inventory(layout):
             checksum = digest_field(profile[field])
             quoted = shlex.quote(path)
             stat = f"stat -c '%d:%i:%u:%g:%a:%h:%s:%Y:%Z' {quoted}"
@@ -186,11 +217,15 @@ class PackageRecovery:
             require(uid == gid == "0" and permissions == mode and links == "1"
                     and 0 < int(length) <= limit
                     and observed == f"{checksum}  {path}".encode())
+        return layout
 
     def package_ownership(self, version):
         """Observe exact APK ownership on the pinned root-layer Vellum layout."""
         require_package_version(version)
         boot = self.boot()
+        if self._layout is None:
+            self.bind_layout(json_record(self.protected(PROFILE)))
+        paths = owner_paths(self._layout)
         # apk also reads a uvol layer when present. Its ownership is outside this layout.
         layout = f"test ! -e {VELLUM_LAYER} && test ! -L {VELLUM_LAYER}"
 
@@ -231,8 +266,8 @@ class PackageRecovery:
         database = stamp(VELLUM_DB, 16 * 1024 * 1024)
         owner = f"remarkable-buddies-{version}"
         result = self.read(
-            f"{VELLUM_OFFLINE} info --who-owns {' '.join(OWNER_PATHS)}", 4096)
-        expected = "".join(f"{path} is owned by {owner}\n" for path in OWNER_PATHS).encode("ascii")
+            f"{VELLUM_OFFLINE} info --who-owns {' '.join(paths)}", 4096)
+        expected = "".join(f"{path} is owned by {owner}\n" for path in paths).encode("ascii")
         require(result == expected)
         require(stamp(VELLUM_DB, 16 * 1024 * 1024) == database
                 and stamp(VELLUM_APK, 16 * 1024 * 1024) == executable and self.boot() == boot)
@@ -316,9 +351,9 @@ class PackageRecovery:
                 and states[HELPER]["InvocationID"] in ("", helper_invocation))
         require(self.vendor_process(states[STOCK], STOCK_EXE, expected.stock_sha256,
                                     expected.buddy_start_micros) == stock["reader_invocation"]
-                and self.vendor_process(states[SYNC], SYNC_EXE, SYNC_SHA256,
+                and self.vendor_process(states[SYNC], SYNC_EXE, expected.layout["companion_executable_sha256"],
                                         expected.buddy_start_micros) == stock["sync_invocation"])
-        self.package_files(json_record(profile_raw))
+        require(self.package_files(json_record(profile_raw)) == expected.layout)
         self.read(f"test ! -e {ACTIVE_LEASE} && test ! -L {ACTIVE_LEASE}", 32)
         require(states == {unit: self.service(unit) for unit in UNITS}
                 and sha256(self.protected(archived, private=True)) == expected.lease_sha256
@@ -347,8 +382,8 @@ class PackageRecovery:
                 and helper_start > expected.buddy_start_micros)
         helper_inv = invocation(helper["InvocationID"])
         stock_inv = self.vendor_process(states[STOCK], STOCK_EXE, expected.stock_sha256, helper_start)
-        sync_inv = self.vendor_process(states[SYNC], SYNC_EXE, SYNC_SHA256, helper_start)
-        self.package_files(json_record(profile_raw))
+        sync_inv = self.vendor_process(states[SYNC], SYNC_EXE, expected.layout["companion_executable_sha256"], helper_start)
+        require(self.package_files(json_record(profile_raw)) == expected.layout)
         require(states == {unit: self.service(unit) for unit in UNITS})
         self.read(f"test ! -e {ACTIVE_LEASE} && test ! -L {ACTIVE_LEASE}", 32)
         require(sha256(self.protected(archived, private=True)) == expected.lease_sha256

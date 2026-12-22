@@ -7,7 +7,7 @@ import shlex
 
 from resident_package_disable import STARTUP_LINK, disable_path, observe_disabled, retained_stock
 from resident_package_recovery import (
-    ACTIVE_LEASE, BUDDY, DIGEST, HELPER, PROFILE, RUNTIME, STOCK, STOCK_EXE, SYNC, SYNC_EXE, SYNC_SHA256,
+    ACTIVE_LEASE, BUDDY, DIGEST, HELPER, PROFILE, RESIDENT_PROFILES, RUNTIME, STOCK, STOCK_EXE, SYNC, SYNC_EXE,
     VELLUM_APK, VELLUM_APK_SHA256, VELLUM_OFFLINE, VELLUM_WORLD,
     PackageRecovery, json_record, require, require_package_version, sha256,
 )
@@ -107,8 +107,11 @@ def preview(config, connection, installed_version, candidate, deadline):
     def inspect(transport):
         platform = shared.inspect(transport)
         require(platform["model"] == "reMarkable 2.0" and platform["architecture"] == "armv7l"
-                and platform["firmware"] == "3.28.0.172" and not platform["firmware_conflict"])
-        plan = replacement_plan(PackageRecovery(transport, deadline), installed_version, candidate)
+                and platform["firmware"] in RESIDENT_PROFILES and not platform["firmware_conflict"])
+        recovery = PackageRecovery(transport, deadline)
+        layout = recovery.bind_layout(json_record(recovery.protected(PROFILE)))
+        require(layout == RESIDENT_PROFILES[platform["firmware"]])
+        plan = replacement_plan(recovery, installed_version, candidate)
         require(plan["ownership"]["boot_id"] == platform["boot_id"])
         return {"replacement_plan": plan}
 
@@ -146,7 +149,7 @@ def observe_replaced(recovery, expected, stock, candidate, profile_sha256, plan)
                 for state in stopped.values()))
     profile = recovery.protected(PROFILE)
     require(sha256(profile) == profile_sha256)
-    recovery.package_files(json_record(profile))
+    require(recovery.package_files(json_record(profile)) == expected.layout)
     ownership = recovery.package_ownership(candidate.version)
     require(ownership["boot_id"] == expected.boot_id
             and ownership["database_sha256"] != plan["ownership"]["database_sha256"])
@@ -154,7 +157,7 @@ def observe_replaced(recovery, expected, stock, candidate, profile_sha256, plan)
     require(other_world_sha256(world, candidate.version, require_pin=True) == plan["other_world_sha256"])
     require(recovery.vendor_process(recovery.service(STOCK), STOCK_EXE, expected.stock_sha256,
                                     expected.buddy_start_micros) == stock["reader_invocation"]
-            and recovery.vendor_process(recovery.service(SYNC), SYNC_EXE, SYNC_SHA256,
+            and recovery.vendor_process(recovery.service(SYNC), SYNC_EXE, expected.layout["companion_executable_sha256"],
                                         expected.buddy_start_micros) == stock["sync_invocation"])
     require(recovery.protected(PROFILE) == profile and recovery.protected(VELLUM_WORLD) == world
             and recovery.package_ownership(candidate.version) == ownership

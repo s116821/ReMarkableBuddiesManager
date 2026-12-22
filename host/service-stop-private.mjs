@@ -5,6 +5,7 @@ import {basicDigest,basicUuid} from './basic-settings-protocol.mjs';
 import {readFileSync} from 'node:fs';
 const catalog=JSON.parse(readFileSync(new URL('./service-stop-properties.json',import.meta.url),'utf8'));
 const vendor=JSON.parse(readFileSync(new URL('./service-stop-vendor-policy.json',import.meta.url),'utf8'));
+const residentMounts=new Set(Object.values(vendor.resident_profiles).map(layout=>layout.mount));
 const fail=()=>{throw Error('Service stop facts refused');};
 const keys=v=>v&&typeof v==='object'&&!Array.isArray(v)?Object.keys(v).sort().join():'';
 const exact=(v,k)=>{if(keys(v)!==[...k].sort().join())fail();};
@@ -29,14 +30,20 @@ const u=(v,bits=64)=>typeof v==='bigint'&&v>=0n&&v<(1n<<BigInt(bits));
 function hashArray(v){if(!Array.isArray(v)||v.length!==32||!v.every(x=>u(x,8))||v.every(x=>x===0n))fail();}
 function recordProcess(v){exact(v,['pid','start_ticks']);if(!u(v.pid,32)||v.pid<=1n||!u(v.start_ticks)||v.start_ticks===0n)fail();}
 function fileIdentity(v,kind=null){exact(v,['device','inode','uid','mode']);if(!u(v.device)||v.device===0n||!u(v.inode)||v.inode===0n||!u(v.uid,32)||!u(v.mode,32))fail();if(kind!==null&&((v.mode&0o170000n)!==kind||(v.mode&~(0o170000n|0o7777n))!==0n))fail();}
-function recoveryProfile(v){
+export function residentStopLayout(platform){
+ if(!platform||!Object.hasOwn(vendor.resident_profiles,platform.firmware))return null;
+ const layout=vendor.resident_profiles[platform.firmware];
+ return layout.kernel===platform.kernel?Object.freeze(layout):null;
+}
+function recoveryProfile(v,platform,layout){
  if(v===null)return;
  const hashes=['native_profile_sha256','adapter_sha256','app_sha256','buddy_unit_sha256','helper_unit_sha256','stock_executable_sha256','stock_unit_sha256','stock_dropin_sha256'];
- exact(v,['version','companion','source_mode','firmware','kernel',...hashes,'buddy_policy','helper_policy','stock_policy']);if(v.version!==6n||v.companion!=='rm2-3.28.0.172-v1'||v.source_mode!=='resident-installed-output-v1'||v.firmware!=='3.28.0.172'||v.kernel!=='5.4.70-v1.6.3-rm11x')fail();
+ exact(v,['version','companion','source_mode','firmware','kernel',...hashes,'buddy_policy','helper_policy','stock_policy']);
+ if(!layout||v.version!==6n||v.companion!==layout.companion||v.source_mode!=='resident-installed-output-v1'||v.firmware!==platform.firmware||v.kernel!==layout.kernel)fail();
  for(const k of hashes)hashArray(v[k]);for(const k of ['buddy_policy','helper_policy','stock_policy']){exact(v[k],catalog.policy);for(const x of Object.values(v[k]))if(!ascii(x))fail();}
 }
-function groupRecord(g,unit){
- exact(g,['mount_path','unit','context','group','parent']);if(g.mount_path!=='/sys/fs/cgroup/unified'||g.unit!==unit)fail();fileIdentity(g.group,0o040000n);recordProcess(g.parent);
+function groupRecord(g,unit,mount){
+ exact(g,['mount_path','unit','context','group','parent']);if(g.mount_path!==mount||g.unit!==unit)fail();fileIdentity(g.group,0o040000n);recordProcess(g.parent);
  exact(g.context,['boot','mount_namespace','cgroup_namespace','mount_record','mount','slice']);if(!basicUuid(g.context.boot)||!ascii(g.context.mount_record,4096))fail();for(const k of ['mount_namespace','cgroup_namespace'])fileIdentity(g.context[k],0o100000n);for(const k of ['mount','slice'])fileIdentity(g.context[k],0o040000n);
  const c=g.context;if(g.group.device!==c.mount.device||c.slice.device!==c.mount.device||new Set([g.group.inode,c.slice.inode,c.mount.inode]).size!==3)fail();const parts=c.mount_record.split(' - ');if(parts.length!==2)fail();const fields=parts[0].trim().split(/\s+/),tail=parts[1].trim().split(/\s+/);if(fields.length<6||!decimal(fields[0])||!decimal(fields[1])||fields[3]!=='/'||fields[4]!==g.mount_path||tail.length!==3||tail[0]!=='cgroup2')fail();
 }
@@ -49,19 +56,21 @@ function stateFields(s){
  if(s.Id!=='rm-sync.service'||s.ControlGroup!=='/system.slice/rm-sync.service')clear.ControlGroup='';
  if(s.InvocationID===''&&!Object.entries(clear).every(([k,x])=>s[k]===x))fail();
 }
-export function parseCompanionBaseline(text){
+export function parseCompanionBaseline(text,expectedMount){
  const v=jsonRecord(text,65536);exact(v,['version','snapshot','group']);if(v.version!==1n||typeof v.snapshot!=='string'||Buffer.byteLength(v.snapshot)>16384)fail();
- groupRecord(v.group,'rm-sync.service');const fields={};const lines=v.snapshot.split('\n');if(lines.at(-1)==='')lines.pop();
+ const mount=expectedMount??v.group?.mount_path;if(!residentMounts.has(mount))fail();
+ groupRecord(v.group,'rm-sync.service',mount);const fields={};const lines=v.snapshot.split('\n');if(lines.at(-1)==='')lines.pop();
  for(const line of lines){const i=line.indexOf('='),key=line.slice(0,i),value=line.slice(i+1);if(i<1||Object.hasOwn(fields,key)||!ascii(value))fail();fields[key]=value;}
  exact(fields,[...catalog.state,...catalog.policy]);const s=Object.fromEntries(catalog.state.map(k=>[k,fields[k]])),p=Object.fromEntries(catalog.policy.map(k=>[k,fields[k]]));stateFields(s);
  if(s.Id!=='rm-sync.service'||s.LoadState!=='loaded'||s.ActiveState!=='active'||s.SubState!=='running'||s.ControlPID!=='0'||s.Job!==''||s.MainPID!==s.ExecMainPID||BigInt(s.MainPID)<=1n||s.MainPID!==String(v.group.parent.pid)||BigInt(s.ExecMainStartTimestampMonotonic)===0n||s.ControlGroup!=='/system.slice/rm-sync.service'||p.WatchdogUSec!=='0')fail();
  return {group:v.group,state:s,policy:p};
 }
 function sameRecord(a,b){return JSON.stringify(canonical(a),(_k,v)=>typeof v==='bigint'?v.toString():v)===JSON.stringify(canonical(b),(_k,v)=>typeof v==='bigint'?v.toString():v);}
-function leaseRecord(v){
+function leaseRecord(v,layout){
  if(v===null)return;
  exact(v,['version','activation','group','buddy_invocation','buddy_start_micros','stock','profile_sha256','adapter_sha256','recovery_profile_sha256','companion']);if(v.version!==3n||!basicUuid(v.activation)||(!/^([a-f0-9]{32})$/.test(v.buddy_invocation)||/^0+$/.test(v.buddy_invocation))||!u(v.buddy_start_micros)||v.buddy_start_micros===0n)fail();
- groupRecord(v.group,'reader-buddy.service');const companion=parseCompanionBaseline(v.companion);
+ if(!layout)fail();
+ groupRecord(v.group,'reader-buddy.service',layout.mount);const companion=parseCompanionBaseline(v.companion,layout.mount);
  if(!sameRecord(companion.group.context,v.group.context)||sameRecord(companion.group.group,v.group.group))fail();
  exact(v.stock,['process','invocation','executable_sha256','unit_sha256','dropin_sha256']);recordProcess(v.stock.process);if(!/^[a-f0-9]{32}$/.test(v.stock.invocation)||/^0+$/.test(v.stock.invocation))fail();for(const k of ['executable_sha256','unit_sha256','dropin_sha256'])hashArray(v.stock[k]);for(const k of ['profile_sha256','adapter_sha256','recovery_profile_sha256'])hashArray(v[k]);
 }
@@ -101,7 +110,8 @@ export function parseServiceStopRaw(v,selector){
       p.argv[0]!==(alias?ORDINARY_STOP_EXEC_START:p.executable)||!basicDigest(p.sha256))fail();
  }
  if(v.artifacts!==null){exact(v.artifacts,['buddy_unit','buddy_executable','recovery_profile','native_profile','adapter','helper_unit','stock_executable','stock_unit','stock_dropin','companion_executable','companion_unit','companion_dropin']);for(const [slot,f] of Object.entries(v.artifacts)){if(f===null)continue;exact(f,['device','inode','uid','gid','mode','length','mtime_ns','ctime_ns','sha256']);for(const k of ['device','inode','uid','gid','mode','length','mtime_ns','ctime_ns'])if(!decimal(f[k],['uid','gid','mode'].includes(k)?32:64))fail();if(f.device==='0'||f.inode==='0'||!basicDigest(f.sha256)||BigInt(f.length)>BigInt(['buddy_executable','adapter','stock_executable','companion_executable'].includes(slot)?134217728:32768))fail();}}
- recoveryProfile(record(v.recovery_profile_base64));leaseRecord(record(v.lease_base64));
+ const layout=residentStopLayout(v.platform);
+ recoveryProfile(record(v.recovery_profile_base64),v.platform,layout);leaseRecord(record(v.lease_base64),layout);
  if(v.lease_base64!==null&&v.lease_observation!=='occupied')fail();
  const ordinary=alias||v.process?.executable===ORDINARY_STOP_EXEC_START;
  if(alias&&(selector==='inspect'||!v.process||!v.artifacts?.buddy_executable||!v.artifacts?.buddy_unit||
