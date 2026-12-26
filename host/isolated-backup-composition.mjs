@@ -1,0 +1,90 @@
+import path from 'node:path';
+import {DriveStore} from './drive-store.mjs';
+import {IsolatedBackupDownload} from './isolated-backup-download.mjs';
+import {IsolatedBackupHost} from './isolated-backup-host.mjs';
+import {IsolatedBackupStaging} from './isolated-backup-staging.mjs';
+import {IsolatedBackupVerifier} from './isolated-backup-verifier.mjs';
+
+// Only packaged host entry points provide the installed oracle and its private
+// staging parent. The connected tablet owns provider qualification and reads.
+export function createIsolatedBackupComposition({hostRoot, store = new DriveStore(),
+  openTabletRead, stagingParent = null, excludedRoots = []}) {
+  const coordinator = openTabletRead && stagingParent ? new IsolatedBackupDownload({
+    staging: new IsolatedBackupStaging({python: store.python, parent: stagingParent,
+      excludedRoots: [store.root, ...excludedRoots], createParent: true}),
+    verifier: new IsolatedBackupVerifier({resourceRoot: path.join(hostRoot, 'buddy-oracle'), python: store.python}),
+  }) : null;
+  let closing;
+
+  async function downloadSelection(operation, reference) {
+    const capture = isolatedBackup.captureDownload(operation, reference);
+    if (!capture) return {status: 'invalidated', inspection: null, cleanupPending: false};
+    if (!coordinator) return {status: 'unavailable', inspection: null, cleanupPending: false};
+    return coordinator.download(capture);
+  }
+  const isolatedBackup = new IsolatedBackupHost({openTabletRead, downloadSelection,
+    releaseSelection: (operation, reference) => coordinator?.release(operation, reference)});
+
+  const sourceHandoff = (operation, reference, current) => async (consume, signal) => {
+    if (closing || signal.aborted || current && !current() ||
+        !isolatedBackup.takeVerifiedHandoff(operation, reference)) {
+      return {status: 'invalidated', cleanupPending: false};
+    }
+    let release;
+    const abort = () => {
+      release ??= coordinator.release(operation, reference).catch(() => ({cleanupPending: true}));
+    };
+    signal.addEventListener('abort', abort, {once: true});
+    let result, retired;
+    try {
+      result = await coordinator.handoff(operation, reference, consume);
+    } catch {
+      result = {status: 'unavailable', cleanupPending: false};
+      abort();
+    } finally {
+      signal.removeEventListener('abort', abort);
+      // Release joins handoff. Await only from outside its consumer.
+      retired = await release;
+    }
+    return retired?.cleanupPending ? {...result, cleanupPending: true} : result;
+  };
+
+  return Object.freeze({
+    store,
+    isolatedBackup,
+    downloadSelection,
+    async prepareRestore(operation, reference, {restore, target, stageDestination, invocation, signal, current, releaseAttempt}) {
+      if (closing || !coordinator || typeof stageDestination !== 'function') {
+        return {status: 'unavailable', preview: null, cleanupPending: false};
+      }
+      if (!isolatedBackup.canHandoff(operation, reference)) {
+        return {status: 'invalidated', preview: null, cleanupPending: false};
+      }
+      return restore.prepareHandoff(target, sourceHandoff(operation, reference, current),
+        stageDestination, {invocation, signal, current, releaseAttempt});
+    },
+    get preferencesPreviewAvailable() { return !closing && !!coordinator; },
+    async preparePreferences(operation, reference, {portable, target, signal, current, releaseAttempt} = {}) {
+      if (closing || !coordinator || typeof portable?.prepareHandoff !== 'function') {
+        return {status: 'unavailable', preview: null, cleanupPending: false};
+      }
+      if (!isolatedBackup.canHandoff(operation, reference)) {
+        return {status: 'invalidated', preview: null, cleanupPending: false};
+      }
+      return portable.prepareHandoff(target, sourceHandoff(operation, reference, current), {signal, current, releaseAttempt});
+    },
+    dispose() {
+      if (!closing) {
+        const completion = Promise.withResolvers();
+        closing = completion.promise;
+        Promise.allSettled([isolatedBackup.dispose(), coordinator?.dispose()])
+          .then(results => {
+            const failed = results.find(result => result.status === 'rejected');
+            if (failed) completion.reject(failed.reason);
+            else completion.resolve(results[1].value);
+          });
+      }
+      return closing;
+    },
+  });
+}

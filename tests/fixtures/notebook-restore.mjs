@@ -40,3 +40,23 @@ export function addNotebookRestoreFixture(f){
  };
  return {...f,notebookRestoreState:state};
 }
+
+// The first validated refusal comes from the existing same-actor command.
+export function replacementNotebookReport(selector, body, state) {
+ if (selector === 'prepare-notebook') {
+  assert.equal(body.restore_version, 2);
+  return {report_version: 2, operation: selector, status: 'unsupported', outcome: 'not-dispatched',
+   disk_readback_verified: false, runtime_activation: 'unverified', data: null};
+ }
+ const prepare = selector === 'prepare-replacement', apply = selector === 'apply-replacement';
+ assert.ok(prepare || apply || selector === 'status-replacement');
+ assert.equal(prepare ? body.restore_version : body.intent.restore_version, 3);
+ const result = prepare ? 'prepared' : apply ? state.apply : state.status;
+ const summary = {...notebookPreview.source, configuration_included: false};
+ const replacementPreview = {...notebookPreview, source: summary, target: summary, additional_manifests: summary.manifests};
+ return {report_version: 3, operation: selector, status: ['unknown','not-activated'].includes(result) ? 'failed' : 'ok',
+  outcome: result, disk_readback_verified: apply && result === 'restored', runtime_activation: 'unverified',
+  data: prepare ? {preview: replacementPreview, intent: {...notebookIntent, restore_version: 3, operation: body.operation,
+    staged_configuration_sha256: null}} : ['restored','desired-generation-observed'].includes(result)
+    ? {inspection: summary, configuration_applied: false} : null};
+}

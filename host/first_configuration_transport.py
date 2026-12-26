@@ -9,7 +9,8 @@ import time
 
 import storage_initialization_transport as transport_common
 import wired_observer as shared
-from personalization_transport import COMMAND_PREFIX, RESIDENT, STANDALONE, select_executable
+from personalization_transport import (COMMAND_PREFIX, RESIDENT, STANDALONE,
+                                       confirm_executable, select_backup_executable, select_executable)
 
 
 MAX_OUTPUT = 4096
@@ -84,13 +85,18 @@ def execute(transport, value, deadline, submitted):
     selector = value['selector']
     existing = selector.endswith('existing-default')
     executable = RESIDENT if existing else STANDALONE
+    selection = None
+    if not existing and before['service']['LoadState'] == 'not-found' and before.get('model') in ('reMarkable 1', 'reMarkable 1.0'):
+        selection = select_backup_executable(transport, before, deadline=deadline)
+        executable = selection[0]
     identity = resident_identity(transport, before['service'], deadline) if existing else None
     if value['expected_executable_sha256'] not in (None, identity):
         raise shared.Refusal('observation-unavailable')
     output = bytearray()
     try:
+        command = f'{COMMAND_PREFIX} {executable} --configuration-operation {selector}'
         code = transport_common.exchange_no_input(
-            transport, f'{COMMAND_PREFIX} {executable} --configuration-operation {selector}',
+            transport, command,
             deadline, output, MAX_OUTPUT, submitted, require_eof=True)
         if code or not output.endswith(b'\n') or output.count(b'\n') != 1:
             raise ValueError('first configuration output refused')
@@ -99,7 +105,13 @@ def execute(transport, value, deadline, submitted):
         if report['operation'] != selector or type(report['report_version']) is not int \
                 or report['report_version'] != 1 or report['state'] not in STATES[selector]:
             raise ValueError('first configuration report refused')
-        if time.monotonic() >= deadline or shared.inspect(transport) != before or time.monotonic() >= deadline:
+        if time.monotonic() >= deadline:
+            raise shared.Refusal('cable-lost')
+        if selection is not None:
+            confirm_executable(transport, before, selection, deadline=deadline)
+        elif shared.inspect(transport) != before:
+            raise shared.Refusal('cable-lost')
+        if time.monotonic() >= deadline:
             raise shared.Refusal('cable-lost')
         if existing and resident_identity(transport, before['service'], deadline) != identity:
             raise shared.Refusal('observation-unavailable')
