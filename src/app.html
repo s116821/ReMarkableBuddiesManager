@@ -20,6 +20,9 @@
       @else if (connection().status === 'usb-start-failed') {
         <p class="ui-error mt-3" role="alert">Windows reports Code 10. Check the tablet’s USB adapter in Device Manager, then choose Read tablet state again.</p>
       }
+      @else if (connection().status === 'disconnected' || connection().status === 'cable-lost') {
+        <p class="ui-error mt-3" role="alert">Manager needs USB even if Wi-Fi works. Reconnect the tablet with a USB data cable, then choose <strong>Read tablet state</strong>. If it still fails, check the tablet’s USB network adapter on this computer.</p>
+      }
       @else if (!['unchecked', 'checking', 'observed', 'cancelled'].includes(connection().status)) {
         <p class="ui-error mt-3" role="alert">No current tablet observation. Check the USB cable, host setup and tablet trust, then explicitly read again.</p>
       }
