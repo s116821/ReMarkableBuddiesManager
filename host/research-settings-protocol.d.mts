@@ -1,6 +1,6 @@
 import type { ObservationResult } from '../src/observation';
 export type ResearchKey='research_policy';
-export type ResearchFields={research_policy:{origin:'default'|'declared'|'declared-null';value:'required'|'disabled'}};
+export type ResearchFields={research_policy:{origin:'default'|'declared-null';value:'automatic'|'required'}|{origin:'declared';value:'required'|'disabled'}};
 export type ResearchChanges={research_policy:{action:'clear'}|{action:'set';value:'required'|'disabled'}};
 export type ResearchOperation='inspect'|'prepare'|'apply'|'status';
 export type ResearchReport={operation:ResearchOperation;status:'ok'|'invalid-input'|'unsupported'|'unavailable'|'busy'|'conflict'|'failed';outcome:'read-only'|'prepared'|'no-change'|'verified'|'desired-file-observed'|'unresolved'|'not-dispatched'|'unknown';disk_readback_verified:boolean;runtime_activation:'unverified'};
@@ -15,7 +15,7 @@ export const researchDigest:(v:unknown)=>boolean;
 export const researchUuid:(v:unknown)=>boolean;
 export const parseResearchFields:(v:unknown)=>ResearchFields;
 export const parseResearchChanges:(v:unknown)=>ResearchChanges;
-export const changedResearchFields:(before:unknown,changes:unknown)=>ResearchFields;
+export const changedResearchFields:(before:unknown,changes:unknown,after?:unknown)=>ResearchFields;
 export const parseResearchSettingsRequest:(v:unknown)=>ResearchSettingsRequest;
 export const parseResearchSettingsResult:(v:unknown,request:ResearchResponseContext,validate:(v:unknown)=>unknown)=>ResearchSettingsResult;
 export const parseResearchIntent:(v:unknown)=>unknown;

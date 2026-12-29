@@ -232,9 +232,9 @@ class Transport(unittest.TestCase):
     def test_synthetic_shape_patch_binding_and_runtime_claims(self):
         for selector, row in CASES.items():
             q.report_shape(json.loads(row['stdout_utf8']), selector)
-        for origin, value in [('default', 'required'), ('declared-null', 'required'), ('declared', 'required'), ('declared', 'disabled')]:
+        for origin, value in [('default', 'automatic'), ('declared-null', 'automatic'), ('default', 'required'), ('declared-null', 'required'), ('declared', 'required'), ('declared', 'disabled')]:
             q.fields({'research_policy': {'origin': origin, 'value': value}})
-        for value in (None, 1, True, 'Required'):
+        for value in (None, 1, True, 'Required', 'automatic'):
             with self.assertRaises(ValueError):
                 q.changes({'research_policy': {'action': 'set', 'value': value}})
         for bad in ({}, {'research_policy': {'action': 'clear', 'value': 'required'}}, {'research_policy': {'action': 'set', 'value': 'disabled'}, 'other': {'action': 'clear'}}):

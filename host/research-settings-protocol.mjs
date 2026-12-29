@@ -9,7 +9,7 @@ export const RESEARCH_CONFIG='/home/root/.config/remarkable-buddies/config.json'
 const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 export function parseResearchFields(v){
  if(keys(v)!=='research_policy')refuse();const q=v.research_policy;
- if(keys(q)!=='origin,value'||!['default','declared','declared-null'].includes(q.origin)||!['required','disabled'].includes(q.value)||q.origin!=='declared'&&q.value!=='required')refuse();
+ if(keys(q)!=='origin,value'||!['default','declared','declared-null'].includes(q.origin)||!(q.origin==='declared'?['required','disabled']:['automatic','required']).includes(q.value))refuse();
  return {research_policy:{origin:q.origin,value:q.value}};
 }
 export function parseResearchChanges(v){
@@ -19,7 +19,13 @@ export function parseResearchChanges(v){
  return refuse();
 }
 export const researchPatchJson=v=>JSON.stringify(parseResearchChanges(v));
-export function changedResearchFields(before,patch){parseResearchFields(before);const q=parseResearchChanges(patch).research_policy;return {research_policy:q.action==='clear'?{origin:'default',value:'required'}:{origin:'declared',value:q.value}};}
+export function changedResearchFields(before,patch,after){
+ const prior=parseResearchFields(before).research_policy;
+ const change=parseResearchChanges(patch).research_policy;
+ if(change.action==='set')return {research_policy:{origin:'declared',value:change.value}};
+ const value=prior.origin!=='declared'?prior.value:parseResearchFields(after).research_policy.value;
+ return {research_policy:{origin:'default',value}};
+}
 export function parseResearchSettingsRequest(v){
  if(!v||bytes(v)>16384)refuse();
  if(v.action==='retained'){if(keys(v)!=='action')refuse();}
@@ -50,10 +56,10 @@ export function parseResearchSettingsReport(v,operation,context={}){
  }else if(operation==='prepare'){
   const before=parseResearchFields(context.current),changes=parseResearchChanges(context.changes);if(!researchDigest(context.changes_sha256))refuse();
   if(v.outcome==='no-change'){
-   if(keys(d)!=='base_sha256,changes_sha256,current'||d.base_sha256!==context.base_sha256||d.changes_sha256!==context.changes_sha256||!equal(parseResearchFields(d.current),before)||!equal(changedResearchFields(before,changes),before))refuse();out.current=before;
+   if(keys(d)!=='base_sha256,changes_sha256,current'||d.base_sha256!==context.base_sha256||d.changes_sha256!==context.changes_sha256||!equal(parseResearchFields(d.current),before)||!equal(changedResearchFields(before,changes,before),before))refuse();out.current=before;
   }else{
    if(v.outcome!=='prepared'||keys(d)!=='after,before,intent'||!equal(parseResearchFields(d.before),before))refuse();const intent=parseResearchIntent(d.intent);
-   if(intent.operation!==context.operation||intent.base_sha256!==context.base_sha256||intent.config_path_sha256!==context.config_path_sha256||intent.changes_sha256!==context.changes_sha256)refuse();out.before=before;out.after=parseResearchFields(d.after);if(!equal(out.after,changedResearchFields(before,changes)))refuse();out.intent=intent;
+   if(intent.operation!==context.operation||intent.base_sha256!==context.base_sha256||intent.config_path_sha256!==context.config_path_sha256||intent.changes_sha256!==context.changes_sha256)refuse();out.before=before;out.after=parseResearchFields(d.after);if(!equal(out.after,changedResearchFields(before,changes,out.after)))refuse();out.intent=intent;
   }
  }else{
   const intent=parseResearchIntent(context.intent);

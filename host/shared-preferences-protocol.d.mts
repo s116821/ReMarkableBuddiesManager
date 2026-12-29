@@ -20,7 +20,7 @@ export interface EffectivePreferences {
   reader_enabled: boolean;
   writer_enabled: boolean;
   export_destination: 'mem'|'disabled';
-  research_policy: 'required'|'disabled';
+  research_policy: 'automatic'|'required'|'disabled';
   personalization_enabled: boolean;
   personalization_text_present: boolean;
   personalization_text: string|null;

@@ -58,8 +58,8 @@ def fields(value):
     policy = value['research_policy']
     exact(policy, 'origin value')
     if (policy['origin'] not in ('default', 'declared', 'declared-null')
-            or policy['value'] not in ('required', 'disabled')
-            or policy['origin'] != 'declared' and policy['value'] != 'required'):
+            or policy['value'] not in (('required', 'disabled') if policy['origin'] == 'declared'
+                                       else ('automatic', 'required'))):
         raise ValueError('report refused')
 
 

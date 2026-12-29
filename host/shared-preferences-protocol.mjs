@@ -73,7 +73,7 @@ function effective(value, reveal, includeText = reveal) {
       ![value.reader_enabled, value.writer_enabled, value.personalization_enabled,
         value.personalization_text_present].every(item => typeof item === 'boolean') ||
       !['mem', 'disabled'].includes(value.export_destination) ||
-      !['required', 'disabled'].includes(value.research_policy)) fail();
+      !['automatic', 'required', 'disabled'].includes(value.research_policy)) fail();
   if (!includeText) return;
   if (reveal && value.personalization_text_present) {
     if (!boundedText(value.personalization_text) || value.personalization_text.length === 0) fail();
