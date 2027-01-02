@@ -16,6 +16,34 @@ test('lossless maximum u64 survives private reduction and closed public revalida
  const row=vectors.find(v=>v.id==='maximum-u64-complete-total');const view=parseOwnedV3Raw(Buffer.from(row.raw_utf8));assert.equal(view.observed_apparent_bytes,'18446744073709551615');
  for(const edit of [v=>{v.owner_actor='PRIVATE';},v=>{v.observed_files='8\n';},v=>{v.shared_media_files='18446744073709551615';},v=>{v.observed_apparent_bytes='18446744073709551614';},v=>{v.storage.cache.files='4097';},v=>{v.observed_notebook_records['notebook-stage'].files='999';},v=>{v.schema_version=3;}]){const bad=structuredClone(view);edit(bad);assert.throws(()=>parseOwnedV3View(bad));}
 });
+test('generation 6 admission agrees in raw and public v3 reports',()=>{
+ const report=JSON.parse(raw),view=parseOwnedV3Raw(Buffer.from(raw));
+ const read=values=>parseOwnedV3Raw(Buffer.from(JSON.stringify({...report,...values})+'\n'));
+ for(const formats of [
+  {current_generation_format:6,retained_generation_formats:[]},
+  {current_generation_format:3,retained_generation_formats:[6]},
+  {current_generation_format:6,retained_generation_formats:[1,2,3,4,6]},
+ ]){
+  const expected={...view,...formats};
+  assert.deepEqual(read(formats),expected);
+  assert.deepEqual(parseOwnedV3View(expected),expected);
+ }
+ for(const values of [
+  {current_generation_format:5},
+  {retained_generation_formats:[5]},
+  {current_generation_format:7},
+  {retained_generation_formats:[7]},
+  {retained_generation_formats:[6,6]},
+  {retained_generation_formats:[6,4]},
+  {current_generation_format:3,retained_generation_formats:[1,2]},
+  {current_generation_format:6,observed_files:'08'},
+  {current_generation_format:6,observed_notebook_records:{...view.observed_notebook_records,'notebook-plan':{files:'2',apparent_bytes:'20'}}},
+ ]){
+  assert.throws(()=>read(values));
+  assert.throws(()=>parseOwnedV3View({...view,...values}));
+ }
+ assert.throws(()=>parseOwnedV3Raw(Buffer.from(raw.replace('"current_generation_format":4','"current_generation_format":6.0'))));
+});
 test('public request, identities, cap and response shape cannot carry authority or raw data',async()=>{
  const f=setup(),v=await f.host.request(q);assert.equal(v.owned_data_v3.status,'reported');parseOwnedV3Result(v,q,validateResult);
  for(const bad of [{...q,path:'/private'},{...q,budget_ms:1},{...q,boot_id:q.boot_id+'\n'},null,[]])assert.throws(()=>parseOwnedV3Request(bad));

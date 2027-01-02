@@ -141,6 +141,7 @@ jobs:
           python -m unittest discover -s tests/portable_configuration -v
           python -m unittest discover -s tests/product_settings -v
           python -m unittest discover -s tests/local_mode_choice -v
+          python -m unittest discover -s tests/drive -v
           python -m unittest discover -s tests/model_settings -v
           python -m unittest discover -s tests/research_settings -v
           python -m unittest discover -s tests/memory_settings -v
@@ -149,6 +150,8 @@ jobs:
           python -m unittest discover -s tests/source_cache_inventory -v
           python -m unittest discover -s tests/owned_data_v3 -v
           python -m unittest discover -s tests/storage_initialization -v
+          python -m unittest discover -s tests/service_stop -v
+          python tests/service_stop/check_native_package_lock.py
           python -m unittest discover -s tests/conversation_inventory -v
           python -m unittest discover -s tests/conversation_management -v
           python -m unittest discover -s tests/ordinary_restore -v

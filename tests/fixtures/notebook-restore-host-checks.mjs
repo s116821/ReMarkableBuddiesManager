@@ -38,7 +38,9 @@ export async function verifyNotebookRestoreUi(page,c,capture){
  const section=page.locator('section[aria-labelledby="notebook-restore-title"]'),field=section.locator('textarea'),status=page.getByTestId('notebook-restore-status');
  const preview=section.getByRole('button',{name:'Preview notebook restore',exact:true}),confirm=section.getByRole('button',{name:'Confirm notebook restore',exact:true});
  await field.fill(source);await preview.focus();await page.keyboard.press('Enter');await expect(status).toContainText('preview ready');await expect(field).toHaveValue('');
- await expect(section).toContainText('same existing local notebook store');
+ const summary=page.getByTestId('notebook-restore-preview');
+ await expect(summary).toContainText('added without replacing current records');
+ await expect(summary).not.toContainText('The tablet keeps its own identity');
  for(const width of [390,1280]){await page.setViewportSize({width,height:1200});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await capture(width,'notebook-restore');}
  const before=await c.snapshot();await confirm.click();await expect(status).toContainText('unconfirmed');await expect(confirm).toHaveCount(0);
  assert.equal((await c.snapshot()).calls,before.calls+1);
@@ -56,8 +58,8 @@ export async function verifyNotebookRestoreUi(page,c,capture){
  if(await page.evaluate(()=>!!window.ng?.getComponent)){
   const edges=await page.evaluate(()=>{const a=window.ng.getComponent(document.querySelector('app-root')),c=a.notebookRestoreController,s=c.state;
    a.notebookRestore.set({...s,busy:true});
-   const guards=[a.archiveMaintenanceBusy1(),a.archiveMaintenanceBusy2(),a.archiveMaintenanceBusy3(),a.selectedPeerBusy(),a.notebookPeerBusy(),a.restorePeerBusy(),a.handwritingPeerBusy(),a.managementPeerBusy(),a.cleanupPeerBusy(),a.conversationPeerBusy(),a.sourceCachePeerBusy(),a.productPeerBusy(),a.localModePeerBusy()];
-   a.notebookRestore.set(s);const clears=[];for(const name of ['clearArchivePeers','clearSharedArchivePeers2','clearNotebookPeers','clearRestorePeers','clearManagementPeers','clearConversationPeers','clearSourceCachePeers']){c.setDraft('/private/draft');a[name]();clears.push(c.state.draft==='');}return {guards,clears};});
+   const guards=[a.busyConfigPeers(),a.busyDataPeers(),a.busyFilePeers(),a.selectedPeerBusy(),a.notebookPeerBusy(),a.restorePeerBusy(),a.handwritingPeerBusy(),a.managementPeerBusy(),a.cleanupPeerBusy(),a.conversationPeerBusy(),a.sourceCachePeerBusy(),a.productPeerBusy(),a.localModePeerBusy()];
+   a.notebookRestore.set(s);const clears=[];for(const name of ['clearDataSettings','clearHistorySettings','clearNotebookPeers','clearRestorePeers','clearManagementPeers','clearConversationPeers','clearSourceCachePeers']){c.setDraft('/private/draft');a[name]();clears.push(c.state.draft==='');}return {guards,clears};});
   assert.ok(edges.guards.every(Boolean));assert.ok(edges.clears.every(Boolean));
  }
  await field.fill(source);await c.hold();try{await preview.click();await c.entered();await showPanel(page,'restore');await expect(page.locator('#ordinary-restore-source')).toBeDisabled();await showPanel(page,'notebook');await expect(page.getByRole('button',{name:'Preview notebook export',exact:true})).toBeDisabled();await showPanel(page,'notebook-restore');await section.getByRole('button',{name:'Stop notebook restore wait',exact:true}).click();}finally{await c.release();}

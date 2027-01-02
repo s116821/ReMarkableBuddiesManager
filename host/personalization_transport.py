@@ -72,13 +72,21 @@ def reply(channel, limit, seconds):
             time.sleep(.01)
 
 
-def select_executable(transport, load_state, *, without_arguments=False):
-    channel = transport.open_session(timeout=2)
+def select_executable(transport, load_state, *, without_arguments=False, deadline=None):
+    def timeout():
+        if deadline is None:
+            return 2
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise shared.Refusal('timeout')
+        return min(2, left)
+
+    channel = transport.open_session(timeout=timeout())
     try:
-        channel.settimeout(2)
+        channel.settimeout(timeout())
         channel.exec_command(LAUNCHER_QUERY)
         channel.shutdown_write()
-        code, output = reply(channel, 4096, 2)
+        code, output = reply(channel, 4096, timeout())
     finally:
         channel.close()
     if code == 0 and load_state == 'not-found' and not output.strip():
@@ -90,6 +98,20 @@ def select_executable(transport, load_state, *, without_arguments=False):
             if match[1] == executable.encode('ascii'):
                 return executable
     raise shared.Refusal('observation-unavailable')
+
+
+def select_backup_executable(transport, observation, *, deadline=None):
+    load_state = observation['service']['LoadState']
+    executable = select_executable(transport, load_state, deadline=deadline)
+    installation = shared.backup_installation(transport, observation, deadline=deadline) if load_state == 'not-found' else None
+    return (RESIDENT if installation is not None else executable), installation
+
+
+def confirm_executable(transport, before, selection, *, deadline=None):
+    # Bind the report to the original tablet, launcher and package when selected.
+    after = shared.inspect(transport)
+    if after != before or select_backup_executable(transport, after, deadline=deadline) != selection:
+        raise shared.Refusal('cable-lost')
 
 
 def execute(transport, v, progress):

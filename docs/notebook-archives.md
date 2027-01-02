@@ -1,5 +1,7 @@
 # Check or export Buddy notebook data
 
+Manager recognizes complete format 4 and format 6 notebook archives. Buddy uses format 6 for notebooks that record the source of a question. If an export was unconfirmed, check the original folder before trying another export. The check reports what is there now and leaves the earlier result unchanged.
+
 Both companions offer **Check notebook archive** and a separate **Preview notebook export** / **Confirm notebook export**. Enter an absolute folder path on the tablet. A computer or network-drive folder is not a tablet path. Export needs a new folder under an existing trusted local parent outside Buddy data, cache and credentials. Existing ordinary notebook storage must support the operation; no initialization, repair, mode change or fallback runs.
 
 The preview explains intent and exclusions. It does not inspect/freeze the source, reserve a destination, promise counts or guarantee success. Confirmation consumes that original preview once. Original Buddy records remain. The complete archive preserves notebook lineage and reachable media, and may include an existing saved-configuration snapshot. That snapshot can contain private endpoint/model or credential-reference text: treat the archive as private. Credential contents, native reMarkable documents and native pages are excluded.

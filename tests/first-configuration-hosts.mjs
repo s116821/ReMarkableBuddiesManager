@@ -6,7 +6,7 @@ import path from 'node:path';
 import {chromium, _electron as electron, expect} from '@playwright/test';
 import {startHelper} from '../host/browser-helper.mjs';
 import {firstConfigurationFixture, personalizationAfterFirstSave, tablet} from './fixtures/first-configuration.mjs';
-import {disconnectFor, readTabletFor} from './fixtures/navigation.mjs';
+import {disconnectFor, readTabletFor, showPanel} from './fixtures/navigation.mjs';
 
 const packaged = process.argv.includes('--packaged');
 const docRoot = path.resolve('dist/manager/browser');
@@ -20,7 +20,7 @@ async function isolate(context, origin) {
 }
 
 async function exercise(page, calls) {
-  await readTabletFor(page);
+  await readTabletFor(page, 'setup');
   const check = page.getByRole('button', {name: 'Check current configuration', exact: true});
   const review = page.getByRole('button', {name: 'Review first configuration', exact: true});
   const save = page.getByRole('button', {name: 'Save default configuration', exact: true});
@@ -31,9 +31,16 @@ async function exercise(page, calls) {
   await review.click();
   await expect(save).toBeEnabled();
   assert.deepEqual(await calls(), ['check-existing-default', 'check-existing-default']);
+  await showPanel(page, 'tablet');
+  await showPanel(page, 'setup');
+  await expect(save).toHaveCount(0);
+  await expect(page.getByTestId('first-configuration-current')).toHaveText('No saved configuration is present.');
+  await expect(page.getByRole('button', {name: 'Review storage setup', exact: true})).toBeDisabled();
+  await review.click();
+  await expect(save).toBeEnabled();
   await save.click();
   await expect(page.getByTestId('first-configuration-status')).toHaveText('Default configuration created and verified.');
-  assert.deepEqual(await calls(), ['check-existing-default', 'check-existing-default', 'create-existing-default']);
+  assert.deepEqual(await calls(), ['check-existing-default', 'check-existing-default', 'check-existing-default', 'create-existing-default']);
   await expect(save).toHaveCount(0);
   await page.getByRole('button', {name: 'Open personalization', exact: true}).click();
   await expect(page.getByRole('heading', {name: 'Personalization', exact: true})).toBeVisible();
@@ -53,6 +60,9 @@ async function exerciseUncertainSaves(page, configure, transport) {
   const check = page.getByRole('button', {name: 'Check current configuration', exact: true});
   const save = page.getByRole('button', {name: 'Save default configuration', exact: true});
   const stop = page.getByRole('button', {name: 'Stop configuration wait', exact: true});
+  const reviewServiceStop = page.getByRole('button', {name: 'Review stopping Buddy', exact: true});
+  const reviewPackage = page.getByRole('button', {name: 'Review removing Buddy', exact: true});
+  const storage = page.getByRole('button', {name: 'Review storage setup', exact: true});
   const current = page.getByTestId('first-configuration-current');
   const original = page.getByTestId('first-configuration-original');
   for (const mode of ['lost', 'stopped']) {
@@ -63,21 +73,42 @@ async function exerciseUncertainSaves(page, configure, transport) {
       lost: false, holdCreateUntilStop: mode === 'stopped',
     });
     await readTabletFor(page);
+    if (mode === 'stopped') {
+      await page.getByRole('button', {name: 'Open Buddy stop controls', exact: true}).click();
+      await page.getByRole('button', {name: 'Open Buddy package controls', exact: true}).click();
+      await expect(reviewServiceStop).toBeEnabled();
+      await expect(reviewPackage).toBeEnabled();
+    }
     const before = (await transport()).calls.length;
+    if (mode === 'stopped') {
+      await showPanel(page, 'product');
+      await expect(page.getByTestId('capacities-inspect')).toBeEnabled();
+    }
+    await showPanel(page, 'setup');
     await review.click();
     await expect(current).toHaveText('No saved configuration is present.');
+    await expect(storage).toBeDisabled();
     await expect(save).toBeEnabled();
     if (mode === 'lost') await configure({lost: true});
     await save.click();
     if (mode === 'stopped') {
       await expect.poll(async () => (await transport()).exists).toBe(true);
       await expect(current).toHaveCount(0);
+      await expect(storage).toBeDisabled();
+      await showPanel(page, 'tablet');
+      await expect(reviewServiceStop).toBeDisabled();
+      await expect(reviewPackage).toBeDisabled();
+      await showPanel(page, 'product');
+      await expect(page.getByTestId('capacities-inspect')).toBeDisabled();
+      await expect(page.getByRole('button', {name: 'Edit Reader & Writer'})).toBeDisabled();
+      await showPanel(page, 'setup');
       await stop.click();
     }
     await expect(page.getByTestId('first-configuration-status')).toContainText('Configuration creation was not confirmed.');
     await expect(current).toHaveCount(0);
     await expect(original).toBeVisible();
     await expect(review).toBeDisabled();
+    await expect(storage).toBeDisabled();
     await expect(save).toHaveCount(0);
     assert.deepEqual((await transport()).calls.slice(before), ['check-existing-default', 'create-existing-default']);
 
@@ -86,6 +117,7 @@ async function exerciseUncertainSaves(page, configure, transport) {
     await expect(current).toHaveText('A valid saved configuration is present.');
     await expect(original).toBeVisible();
     await expect(review).toBeDisabled();
+    await expect(storage).toBeEnabled();
     assert.deepEqual((await transport()).calls.slice(before), [
       'check-existing-default', 'create-existing-default', 'check-existing-default',
     ]);

@@ -7,10 +7,10 @@ import sys
 import threading
 import time
 import wired_observer as shared
+from personalization_transport import COMMAND_PREFIX, confirm_executable, select_backup_executable
 
 MAX_REQUEST = 24576
 MAX_RESPONSE = 16384
-PREFIX = '/usr/bin/env -i HOME=/home/root PATH=/opt/bin:/usr/bin:/bin REMARKABLE_BUDDIES_CONFIG=/home/root/.config/remarkable-buddies/config.json /opt/bin/reader-buddy --archive-operation '
 SELECTORS = {'inspect-notebook', 'export-notebook'}
 
 
@@ -104,12 +104,14 @@ def execute(transport, v, deadline=None):
     remaining()
     if before['boot_id'] != v['boot_id']:
         raise shared.Refusal('cable-lost')
+    selection = select_backup_executable(transport, before, deadline=deadline)
+    executable = selection[0]
     channel = transport.open_session(timeout=min(2, remaining()))
     output = bytearray()
     try:
         channel.settimeout(min(2, remaining()))
         remaining()
-        channel.exec_command(PREFIX + v['selector'] + ' --archive-input -')
+        channel.exec_command(f"{COMMAND_PREFIX} {executable} --archive-operation {v['selector']} --archive-input -")
         channel.sendall(base64.b64decode(v['input_base64'], validate=True))
         try:
             channel.shutdown_write()
@@ -138,8 +140,7 @@ def execute(transport, v, deadline=None):
             report_shape(report, v['selector'])
         status = 'reported' if report is not None else 'unsupported' if code in (2, 126, 127) else 'unavailable'
         remaining()
-        if shared.inspect(transport) != before:
-            raise shared.Refusal('cable-lost')
+        confirm_executable(transport, before, selection, deadline=deadline)
         remaining()
         before['_archive_raw'] = {'status': status, 'stdout_base64': base64.b64encode(output).decode('ascii') if report is not None else None}
         return before

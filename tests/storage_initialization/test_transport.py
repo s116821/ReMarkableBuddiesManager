@@ -18,9 +18,11 @@ from unittest.mock import Mock, patch
 root = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / 'host'))
 sys.path.insert(0, str(root / 'tests/wired'))
+import first_configuration_transport as first
 import storage_initialization_transport as q
 import wired_observer as o
-from test_observer import Peer, Files
+from test_observer import (BUDDY_LAUNCHER_QUERY, LauncherPeer, Files,
+                           RESIDENT_BUDDY, STANDALONE_BUDDY, command_sessions, launcher_observation)
 import paramiko
 from cryptography.hazmat.primitives.asymmetric import ed25519
 from cryptography.hazmat.primitives import serialization
@@ -39,8 +41,8 @@ for selector in ('initialize', 'inspect'):
     CASES[selector] = {'stdout_utf8': json.dumps(value, separators=(',', ':'))+'\n'}
 REPORT = CASES['initialize']['stdout_utf8'].encode()
 REQUEST = {'connection_id': IDENTITY, 'boot_id': BOOT, 'selector': 'initialize', 'budget_ms': 12000}
-def command(selector):
-    return q.PREFIX + selector
+def command(selector, executable=STANDALONE_BUDDY):
+    return f'{q.COMMAND_PREFIX} {executable} --sync-mode-operation {selector}'
 def request_for(selector):
     return dict(REQUEST, selector=selector)
 
@@ -54,15 +56,15 @@ class Notice:
         pass
 
 
-class ModePeer(Peer):
-    def __init__(self, code, selector):
-        super().__init__()
+class ModePeer(LauncherPeer):
+    def __init__(self, code, selector, executable=None):
+        super().__init__(executable)
         self.code, self.selector, self.received = code, selector, None
     def check_channel_exec_request(self, channel, command):
-        if command.decode() == o.COMMAND:
+        if command.decode() in (o.COMMAND, BUDDY_LAUNCHER_QUERY):
             return super().check_channel_exec_request(channel, command)
         self.commands.append(command.decode())
-        if command.decode() != globals()['command'](self.selector):
+        if command.decode() != globals()['command'](self.selector, self.executable or STANDALONE_BUDDY):
             return False
         def send():
             self.received = bytearray()
@@ -93,7 +95,7 @@ class Transport(unittest.TestCase):
         channel.exit_status_ready.return_value = True
         channel.recv_exit_status.return_value = code
         transport = Mock()
-        transport.open_session.return_value = channel
+        command_sessions(transport, channel)
         return transport, channel
 
     def test_fixed_private_requests_and_inclusive_input_bound(self):
@@ -132,7 +134,7 @@ class Transport(unittest.TestCase):
         padded = REPORT[:-1]+b' '*(q.MAX_RESPONSE-len(REPORT))+b'\n'
         self.assertEqual(len(padded), q.MAX_RESPONSE)
         transport, channel = self.channel(padded)
-        with patch.object(q.shared, 'inspect', return_value={'boot_id': BOOT}):
+        with patch.object(q.shared, 'inspect', return_value=launcher_observation(BOOT)):
             self.assertEqual(q.execute(transport, REQUEST)['_storage_initialization_raw']['stdout_base64'], base64.b64encode(padded).decode())
         channel.shutdown_write.assert_called_once_with()
         channel.sendall.assert_not_called()
@@ -142,7 +144,7 @@ class Transport(unittest.TestCase):
                           (b'{}', 0), (b'{}\n{}\n', 0), (b'PRIVATE_OUTPUT_CANARY\n', 1)]:
             with self.subTest(code=code, size=len(raw)):
                 transport, channel = self.channel(raw, code)
-                with patch.object(q.shared, 'inspect', return_value={'boot_id': BOOT}):
+                with patch.object(q.shared, 'inspect', return_value=launcher_observation(BOOT)):
                     try:
                         value = q.execute(transport, REQUEST)
                         self.assertIsNone(value['_storage_initialization_raw']['stdout_base64'])
@@ -159,40 +161,40 @@ class Transport(unittest.TestCase):
         clock=[0]
         def advance(_):
             clock[0]=13
-        with patch.object(q.shared, 'inspect', return_value={'boot_id': BOOT}), patch.object(q.time, 'monotonic', side_effect=lambda:clock[0]), patch.object(q.time, 'sleep', side_effect=advance):
+        with patch.object(q.shared, 'inspect', return_value=launcher_observation(BOOT)), patch.object(q.time, 'monotonic', side_effect=lambda:clock[0]), patch.object(q.time, 'sleep', side_effect=advance):
             with self.assertRaises(o.Refusal):
                 q.execute(transport, REQUEST)
         channel.close.assert_called_once()
         transport, channel = self.channel(REPORT)
         channel.recv_stderr_ready.side_effect = [True, False, False]
         channel.recv_stderr.return_value = b'x'*8192
-        with patch.object(q.shared, 'inspect', return_value={'boot_id': BOOT}):
+        with patch.object(q.shared, 'inspect', return_value=launcher_observation(BOOT)):
             self.assertEqual(q.execute(transport, REQUEST)['_storage_initialization_raw']['stdout_base64'], base64.b64encode(REPORT).decode())
         channel.close.assert_called_once()
         transport, channel = self.channel(REPORT)
         channel.recv_stderr_ready.return_value = True
         channel.recv_stderr.return_value = b'x'*8193
-        with patch.object(q.shared, 'inspect', return_value={'boot_id': BOOT}):
+        with patch.object(q.shared, 'inspect', return_value=launcher_observation(BOOT)):
             with self.assertRaises(ValueError):
                 q.execute(transport, REQUEST)
         channel.close.assert_called_once()
         transport, channel = self.channel(REPORT)
-        with patch.object(q.shared, 'inspect', side_effect=[{'boot_id': BOOT}, {'boot_id': 'changed'}]):
+        with patch.object(q.shared, 'inspect', side_effect=[launcher_observation(BOOT), {'boot_id': 'changed'}]):
             with self.assertRaises(o.Refusal):
                 q.execute(transport, REQUEST)
         channel.close.assert_called_once()
 
     def test_inherited_remaining_budget_caps_channel_and_prevents_late_command(self):
         transport, channel = self.channel(REPORT)
-        with patch.object(q.shared, 'inspect', return_value={'boot_id': BOOT}), patch.object(q.time, 'monotonic', return_value=0):
+        with patch.object(q.shared, 'inspect', return_value=launcher_observation(BOOT)), patch.object(q.time, 'monotonic', return_value=0):
             q.execute(transport, dict(REQUEST, budget_ms=1500))
-        transport.open_session.assert_called_once_with(timeout=1.5)
+        self.assertEqual([call.kwargs for call in transport.open_session.call_args_list], [{"timeout": 1.5}] * 3)
         channel.settimeout.assert_called_once_with(1.5)
         transport = Mock()
         clock=[0]
         def late_identity(_):
             clock[0]=2
-            return {'boot_id': BOOT}
+            return launcher_observation(BOOT)
         with patch.object(q.shared, 'inspect', side_effect=late_identity), patch.object(q.time, 'monotonic', side_effect=lambda:clock[0]):
             with self.assertRaises(o.Refusal):
                 q.execute(transport, dict(REQUEST, budget_ms=1000))
@@ -234,7 +236,8 @@ class Transport(unittest.TestCase):
                     key_path.write_bytes(client_bytes)
                     key_path.chmod(0o600)
                     client, server = socket.socketpair()
-                    peer = ModePeer(code, selector)
+                    executable = RESIDENT_BUDDY if code == 0 else None
+                    peer = ModePeer(code, selector, executable)
                     transport = paramiko.Transport(server)
                     transport.add_server_key(hostkey)
                     transport.set_subsystem_handler('sftp', paramiko.SFTPServer, Files)
@@ -244,7 +247,8 @@ class Transport(unittest.TestCase):
                         observed = o.observe({'host_key_sha256': o.fingerprint(hostkey), 'identity_file': str(key_path)},
                             snapshot=lambda _: BASELINE, dial=lambda _: client, notices=Notice(), expected_connection=IDENTITY,
                             inspection=lambda t: q.execute(t, request))
-                        self.assertEqual(peer.commands, [o.COMMAND, command(selector), o.COMMAND])
+                        self.assertEqual(peer.commands, [o.COMMAND, BUDDY_LAUNCHER_QUERY,
+                            command(selector, executable or STANDALONE_BUDDY), o.COMMAND, BUDDY_LAUNCHER_QUERY])
                         self.assertEqual(peer.received, b'')
                         self.assertNotIn('--config', command(selector).split())
                         self.assertNotIn('--model-credential-input', command(selector).split())
@@ -259,6 +263,98 @@ class Transport(unittest.TestCase):
                         transport.close()
                         client.close()
                         server.close()
+
+
+
+
+class FirstConfigurationTransport(unittest.TestCase):
+    SERVICE = {'LoadState': 'loaded', 'ActiveState': 'inactive', 'SubState': 'dead'}
+    REPLY = b'{"report_version":1,"operation":"create-initial","state":"created"}\n'
+
+    def sequence(self, tail=b'', eof=True, closed=False):
+        class Channel:
+            def __init__(self, output):
+                self.buffers = [bytearray(output)]
+                self.closed = closed
+                self.eof_received = False
+                self.commands = []
+                self.polls = 0
+                self.exit_reads = 0
+            def settimeout(self, _):
+                pass
+            def exec_command(self, command):
+                self.commands.append(command)
+            def shutdown_write(self):
+                pass
+            def recv_ready(self):
+                return bool(self.buffers)
+            def recv(self, _):
+                return self.buffers.pop(0)
+            def recv_stderr_ready(self):
+                return False
+            def exit_status_ready(self):
+                return True
+            def recv_exit_status(self):
+                self.exit_reads += 1
+                return 0
+            def advance(self, _):
+                self.polls += 1
+                if self.polls == 1 and tail:
+                    self.buffers.append(tail)
+                if self.polls >= 2:
+                    self.eof_received = eof
+            def close(self):
+                self.closed = True
+        channel = Channel(self.REPLY)
+        transport = Mock()
+        transport.open_session.return_value = channel
+        return transport, channel
+
+    def run_first(self, transport, channel, service=None):
+        value = dict(REQUEST, selector='create-initial', service=self.SERVICE,
+                     expected_executable_sha256=None)
+        sample = {'boot_id': BOOT, 'service': self.SERVICE if service is None else service}
+        submitted = Mock()
+        with patch.object(first.shared, 'inspect', side_effect=lambda _: dict(sample)), \
+                patch.object(first.time, 'sleep', side_effect=channel.advance):
+            return first.execute(transport, value, time.monotonic()+1, submitted)
+
+    def test_exit_status_before_explicit_eof_keeps_waiting(self):
+        transport, channel = self.sequence()
+        observation = self.run_first(transport, channel)
+        self.assertEqual(channel.commands, [
+            f'{first.COMMAND_PREFIX} /opt/bin/reader-buddy --configuration-operation create-initial'
+        ])
+        self.assertEqual(channel.polls, 2)
+        self.assertEqual(channel.exit_reads, 1)
+        self.assertEqual(observation['_first_config'], (json.loads(self.REPLY), None))
+
+    def test_valid_json_followed_by_late_tail_is_refused_after_eof(self):
+        transport, channel = self.sequence(tail=b'{}\n')
+        with self.assertRaises(ValueError):
+            self.run_first(transport, channel)
+        self.assertEqual(channel.polls, 2)
+        self.assertEqual(channel.exit_reads, 1)
+
+    def test_missing_eof_refuses_even_with_exit_status_and_valid_json(self):
+        transport, channel = self.sequence(eof=False, closed=True)
+        with self.assertRaisesRegex(ValueError, 'EOF missing'):
+            self.run_first(transport, channel)
+        self.assertEqual(channel.exit_reads, 0)
+
+    def test_running_service_or_wrong_command_fields_refuse_before_dispatch(self):
+        transport, channel = self.sequence()
+        with self.assertRaises(o.Refusal):
+            self.run_first(transport, channel, dict(self.SERVICE, ActiveState='active'))
+        transport.open_session.assert_not_called()
+        self.assertEqual(channel.commands, [])
+        value = dict(REQUEST, selector='check-initial', service=self.SERVICE,
+                     expected_executable_sha256=None)
+        self.assertEqual(first.request(json.dumps(value).encode()), value)
+        for altered in [dict(value, selector='inspect'), dict(value, source='/foreign'),
+                        dict(value, service=dict(self.SERVICE, SubState='running'))]:
+            with self.assertRaises(ValueError):
+                first.request(json.dumps(altered).encode())
 
 
 if __name__ == '__main__':
