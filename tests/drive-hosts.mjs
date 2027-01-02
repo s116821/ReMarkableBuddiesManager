@@ -140,6 +140,7 @@ const connectedPeer = connectedDriveFixture({localWithGrant: true, fullLegacyBin
 const supported = connectedPeer.observer.lastObservation;
 connectedPeer.observer.lastObservation = {...supported, firmware_conflict: true};
 const connectedHelper = await startHelper({root: path.resolve('dist/manager/browser'), observer: connectedPeer.observer,
+  isolatedRootStore: {isolatedRootOperations: () => ({value: null, digest: null})},
   backupComposition: createIsolatedBackupComposition({hostRoot: path.resolve('host'), store: connectedPeer.store})});
 try {
   const realBrowser = await chromium.launch();
@@ -175,6 +176,7 @@ try {
     const peer = require(fixturePath).connectedDriveFixture({localWithGrant: true, fullLegacyBindings: true});
     peer.observer.lastObservation = {...peer.observer.lastObservation, firmware_conflict: true};
     globalThis.connectedTabletDriveFixture = peer;
+    DriveStore.prototype.isolatedRootOperations = () => ({value: null, digest: null});
     for (const name of ['tabletDriveOperations', 'saveTabletDriveOperations']) {
       DriveStore.prototype[name] = (...args) => peer.store[name](...args);
     }
