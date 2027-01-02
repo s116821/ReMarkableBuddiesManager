@@ -145,7 +145,7 @@
 @if (app.isView('settings', 'research')) {
 <section class="ui-panel my-6" aria-labelledby="research-settings-title">
     <h2 id="research-settings-title">Research</h2>
-    <p>Choose whether Buddy should use external research. Saving does not verify running behavior or override a request’s No Internet choice.</p>
+    <p>Automatic lets a supported model decide when to search the web. You can still ask Buddy to skip web search for an individual question.</p>
     @if (!app.host.researchSettings) { <p class="ui-warning">This Manager host does not support saved research-policy editing.</p> }
     <button class="ui-button ui-button-secondary my-3" type="button" (click)="app.beginResearch()" [disabled]="!app.canBeginResearch()">Edit research preference</button>
     <p role="status" data-testid="research-settings-status">{{ app.research().status }}</p>
@@ -157,7 +157,7 @@
         <select class="ui-field w-full md:w-auto" id="research-choice" [value]="app.research().choice" (change)="app.researchChoice($event)" [disabled]="app.research().busy">
           <option value="keep">Leave unchanged</option><option value="required">Required</option><option value="disabled">Disabled</option><option value="clear">Use default</option>
         </select>
-        <p class="my-3">Use default removes the saved override. The connected Buddy version determines the default.</p>
+        <p class="my-3"><strong>Use default</strong> clears the override. Older Buddy versions may default to Required instead of Automatic. Saving updates the settings file only.</p>
         <button class="ui-button ui-button-primary my-3" type="button" (click)="app.saveResearch()" [disabled]="!app.research().valid || app.research().busy || app.research().retained.length >= 8">Save research preference</button>
       }
     }
