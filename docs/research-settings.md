@@ -1,6 +1,24 @@
 # Saved research policy
 
-The shared browser/Electron section edits only the saved root research_policy declaration using the dedicated bounded research-settings producer. Read tablet state, begin an edit, choose Set Required, Set Disabled or Clear, then explicitly save. Keep changes nothing. Clear removes the declaration and resolves to the saved Required default. Existing explicit null remains visible as declared-null/Required until deliberately set or cleared. Equal resolved values do not imply a no-op.
+In the browser or desktop app, connect the tablet and read its settings.
+Under **Research**, select **Edit research preference**, choose an option,
+then select **Save research preference** to apply a change.
+
+| Option | What Buddy saves on the tablet |
+| --- | --- |
+| Use default | Removes the override. The current preview defaults to **Automatic**. Older versions may report **Required** instead. |
+| Required | Requires research for eligible Reader answers unless the question rules it out. A failed lookup can prevent an answer. |
+| Disabled | Turns off web research. The model can still receive the question online. |
+| Leave unchanged | Preserves the existing setting. No save is needed. |
+
+With **Automatic**, a supported model can answer directly or choose to search
+the web. For example, it can answer an arithmetic question directly and look up
+a recent release when needed. A request to skip web search takes precedence.
+
+Manager shows the policy reported by the connected Buddy version. In the
+current preview, an absent `research_policy` and an explicit `null` both resolve
+to Automatic. Their origins remain distinct (`default` and `declared-null`).
+Clearing an explicit `null` removes the field even though the policy stays the same.
 
 A verified save proves exact saved disk bytes only; runtime activation remains unverified. This interface does not acquire research, change request-level NoInternet, restart a service or promise adoption on a later request. Broad saved-configuration v1 inspection remains unchanged, including its unsupported research-policy entry; this editor uses a separate capability. Older hosts/unsupported producers refuse without raw-file or runtime fallback.
 
