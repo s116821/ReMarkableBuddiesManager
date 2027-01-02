@@ -24,7 +24,7 @@ export class LocalModeChoiceController{
   let status=labels[view.state];if(q.action==='refresh')status=view.state==='unknown'?'Saved mode checked — the earlier save is still unconfirmed':view.current?'Saved mode checked — earlier results have not changed':`${status}; the saved mode could not be checked`;
   else if(this.state.backupSetup&&view.state==='ready')status=view.current?.kind==='unconfigured'
    ?'Save Local-only mode to prepare this tablet for its Drive connection.'
-   :'The tablet’s Drive connection is verified. Confirm to enable its separate cloud backup.';
+   :'This tablet has saved Google Drive credentials. This review did not contact Google. Confirm to enable backup for this tablet.';
   else if(this.state.backupSetup&&view.receipt)status=view.receipt.historical
    ?'The earlier choice was saved. The tablet now has a different saved mode.'
    :view.receipt.kind==='isolated-backup'

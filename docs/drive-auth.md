@@ -39,15 +39,26 @@ storage mode and saved settings.
 
 ## Connect a supported tablet
 
-After **Read tablet state**, use **Backup setup** to save Local-only if
-the tablet has no saved storage mode. Then select **Connect this tablet…**
-and complete Google consent in the browser. Buddy on the tablet opens the authorized grant
-and reports the account it verified. Use **Check tablet’s Drive connection**
-to see whether the tablet has saved credentials and when it last recorded a
-backup status. This read works while supported Buddy installations are
-running. It does not check Google, refresh the credentials, or start a backup.
-Only a verified consent result identifies the account. Consent itself still
-requires access under the tablet’s ordinary storage maintenance rules.
+After **Read tablet state**, open **Backup & sync**.
+
+1. If the tablet has no saved storage mode, open **Backup setup**, select
+   **Review backup setup**, then **Save Local-only**. This keeps your existing
+   Buddy history on the tablet.
+2. In **Google Drive**, select **Connect this tablet…** and complete consent
+   in the browser. Buddy verifies the account and saves the credentials on
+   the tablet. Signing in alone leaves the storage mode unchanged.
+3. To enable backups for this tablet, return to **Backup setup** and select
+   **Review backup setup**. This checks the saved credentials locally. Select
+   **Enable isolated backup** and wait for confirmation that the mode was saved.
+4. Select **Review saved backup**, then **Prepare cloud storage**. Preparing
+   storage is separate from uploading the first backup.
+
+Use **Check tablet’s Drive connection** to see whether the tablet has saved
+credentials and when it last recorded a backup status. This read works while
+supported Buddy installations are running. It does not contact Google, refresh
+credentials or start a backup. Only a successful account verification identifies
+the account. Consent still requires access under the tablet’s ordinary storage
+maintenance rules.
 
 An installed Buddy build needs the tablet-owned Drive consent operation and
 its distribution’s Google registration. If consent is unavailable on the

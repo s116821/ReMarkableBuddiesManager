@@ -42,8 +42,22 @@ async function verifyConnectedDrive(page, peer, desktop = false) {
   const status = page.getByTestId('tablet-drive-status');
   await expect(connect).toHaveCount(0);
   await expect(check).toHaveCount(0);
+  await readTabletFor(page, 'backup-setup');
+  await page.getByRole('button', {name: 'Review backup setup'}).click();
+  const setup = page.getByTestId('backup-enable-status');
+  await expect(setup).toContainText('This review did not contact Google');
+  await page.getByRole('button', {name: 'Enable isolated backup'}).click();
+  await expect(setup).toContainText('Backup mode was saved');
+  const prepare = page.getByRole('button', {name: 'Prepare cloud storage'});
+  await expect(prepare).toHaveCount(0);
+  await page.getByRole('button', {name: 'Review saved backup'}).click();
+  await expect(page.getByTestId('isolated-root-preview')).toContainText('Separate cloud backup');
+  await expect(prepare).toBeEnabled();
+  assert.deepEqual(await peer.actions(), []);
+  console.log(`${desktop ? 'Electron' : 'Browser'}: saved credentials, explicit backup choice and separate storage review without Google`);
+  // A later session models the tablet reporting an existing backup.
+  await disconnectFor(page, 'drive');
   await readTabletFor(page, 'drive');
-
   await check.click();
   await expect(status).toHaveText('The tablet has saved Google Drive credentials. Provider connection was not checked.');
   await expect(page.getByText('Synthetic tablet account', {exact: true})).toHaveCount(0);
@@ -122,7 +136,7 @@ async function verifyCapacitiesElectron(app, page) {
   console.log('Electron used the tablet Begin receipt and registered callback for a single tablet exchange');
 }
 
-const connectedPeer = connectedDriveFixture({isolated: true, fullLegacyBindings: true});
+const connectedPeer = connectedDriveFixture({localWithGrant: true, fullLegacyBindings: true});
 const supported = connectedPeer.observer.lastObservation;
 connectedPeer.observer.lastObservation = {...supported, firmware_conflict: true};
 const connectedHelper = await startHelper({root: path.resolve('dist/manager/browser'), observer: connectedPeer.observer,
@@ -158,7 +172,7 @@ try {
     const host = path.join(app.isPackaged ? process.resourcesPath : app.getAppPath(), 'host');
     const {DriveStore} = require(path.join(host, 'drive-store.mjs'));
     const {WiredObserver} = require(path.join(host, 'observer.mjs'));
-    const peer = require(fixturePath).connectedDriveFixture({isolated: true, fullLegacyBindings: true});
+    const peer = require(fixturePath).connectedDriveFixture({localWithGrant: true, fullLegacyBindings: true});
     peer.observer.lastObservation = {...peer.observer.lastObservation, firmware_conflict: true};
     globalThis.connectedTabletDriveFixture = peer;
     for (const name of ['tabletDriveOperations', 'saveTabletDriveOperations']) {
